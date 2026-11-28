@@ -1,0 +1,959 @@
+diff --git a/interfaz/index.html b/interfaz/index.html
+index 7906798..6d1ee04 100644
+--- a/interfaz/index.html
++++ b/interfaz/index.html
+@@ -70,2 +70,5 @@
+   details summary { cursor:pointer; color:var(--suave); margin:8px 0; }
++  #aviso-flotante { position:fixed; right:18px; bottom:18px; max-width:420px; background:var(--panel); border:1px solid var(--rojo);
++                    border-radius:10px; padding:12px 14px; font-size:13px; z-index:50; box-shadow:0 6px 24px #0008; }
++  pre.detalle { white-space:pre-wrap; font-size:11px; color:var(--suave); max-height:220px; overflow:auto; }
+ </style>
+@@ -81,3 +84,5 @@
+   <button id="btn-ajustes">Ajustes</button>
++  <button id="btn-ayuda">Ayuda</button>
+ </header>
++<div id="aviso-flotante" class="oculto"></div>
+ 
+@@ -125,2 +130,4 @@
+       <input type="file" id="archivo-ref" accept="video/*" class="oculto">
++      <div class="barra oculto" id="barra-subida-ref"><i></i></div>
++      <button id="btn-cancelar-subida-ref" class="oculto chico" style="margin-top:8px">Cancelar subida</button>
+       <div id="estado-ref" style="margin-top:12px"></div>
+@@ -150,4 +157,8 @@
+       <input type="file" id="archivo-pj" accept="video/*,audio/*" class="oculto">
++      <div class="barra oculto" id="barra-subida-pj"><i></i></div>
++      <button id="btn-cancelar-subida-pj" class="oculto chico" style="margin-top:8px">Cancelar subida</button>
+       <div id="estado-pj" style="margin-top:12px"></div>
+       <div class="barra"><i id="progreso-pj"></i></div>
++      <div class="acciones"><button id="btn-pausar-pj" class="oculto">⏸ Pausar</button>
++        <button id="btn-reintentar-pj" class="oculto">▶ Reanudar / reintentar</button></div>
+     </div>
+@@ -169,2 +180,3 @@
+       <p class="error" id="error"></p>
++      <details id="detalle-error" class="oculto"><summary>Ver el detalle técnico</summary><pre class="detalle"></pre></details>
+       <div class="acciones">
+@@ -197,2 +209,4 @@
+       </p>
++      <div class="barra oculto" id="barra-exportar"><i></i></div>
++      <button id="btn-cancelar-exportar" class="oculto chico" style="margin-top:8px">Cancelar exportación</button>
+       <p id="exportado" class="aviso"></p>
+@@ -206,2 +220,18 @@
+ 
++<dialog id="dlg-ayuda" style="width:min(560px,94vw)">
++  <h3 style="margin-top:0">Ayuda</h3>
++  <div id="ayuda-estado" class="frase"></div>
++  <div class="acciones">
++    <button id="btn-pausar-todo">⏸ Pausar todo lo que está trabajando</button>
++    <button id="btn-revisar-todo">Volver a revisar el equipo</button>
++  </div>
++  <div class="acciones">
++    <button id="btn-copiar-informe" class="principal">Copiar informe de fallas</button>
++    <button id="btn-abrir-carpeta">Abrir la carpeta de la app</button>
++  </div>
++  <p style="color:var(--suave);font-size:13px">Si algo falla, pulsa «Copiar informe de fallas» y pégalo en el chat: trae la versión, el estado de cada trabajo y los últimos errores. No incluye tus claves.</p>
++  <p id="ayuda-msg" class="aviso"></p>
++  <p style="text-align:right"><button onclick="document.getElementById('dlg-ayuda').close()">Cerrar</button></p>
++</dialog>
++
+ <dialog id="dlg-ajustes">
+@@ -230,2 +260,27 @@ const mmss = s => `${String(Math.floor(s/60)).padStart(2,"0")}:${String(Math.flo
+ const esc = t => String(t).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
++let tempAviso = null;
++function avisar(texto) {
++  const a = $("#aviso-flotante"); a.innerHTML = esc(texto) + ' <button class="chico" style="margin-left:6px">Cerrar</button>';
++  a.querySelector("button").onclick = () => a.classList.add("oculto");
++  a.classList.remove("oculto"); clearTimeout(tempAviso); tempAviso = setTimeout(() => a.classList.add("oculto"), 12000);
++}
++async function detalle(r, porDefecto) { try { return (await r.json()).detail || porDefecto; } catch (e) { return porDefecto; } }
++// ningún error queda escondido: si algo de la ventana falla, se avisa abajo a la derecha
++window.addEventListener("unhandledrejection", e => {
++  const m = String(e.reason && e.reason.message || e.reason || "");
++  avisar(m.includes("fetch") ? "La app no responde. ¿Se cerró? Vuelve a abrirla desde el acceso directo." : "Algo falló en la ventana: " + m);
++});
++// sube un archivo mostrando el avance, con botón para cancelar
++function subirCon(url, datos, barra, boton, alTerminar) {
++  const x = new XMLHttpRequest();
++  $(barra).classList.remove("oculto"); $(boton).classList.remove("oculto");
++  const fin = () => { $(barra).classList.add("oculto"); $(boton).classList.add("oculto"); $(barra + " i").style.width = "0"; };
++  x.upload.onprogress = e => $(barra + " i").style.width = (100*e.loaded/e.total) + "%";
++  x.onload = () => { fin(); let j = {}; try { j = JSON.parse(x.responseText); } catch (e) {}
++    if (x.status >= 400) avisar(j.detail || "No se pudo empezar."); alTerminar(x.status < 400, j); };
++  x.onabort = () => { fin(); alTerminar(false, {}); };
++  x.onerror = () => { fin(); avisar("No se pudo subir el archivo: la app no responde."); alTerminar(false, {}); };
++  $(boton).onclick = () => x.abort();
++  x.open("POST", url); x.send(datos);
++}
+ 
+@@ -244,6 +299,11 @@ async function revisarSalud() {
+   if (!s.ffmpeg) avisos.push("Falta FFmpeg. Vuelve a ejecutar el instalador.");
+-  if (!s.ollama) avisos.push("Ollama no está abierto. Ábrelo desde el menú Inicio (o reinstala) y vuelve a esta ventana.");
+-  else if (s.modelos_faltantes.length) avisos.push(s.descargando
+-      ? `Descargando modelos de IA (${s.modelos_faltantes.map(esc).join(", ")}). Mira el avance en «Aprender». <button class="chico" onclick="accion('/api/salud/cancelar')">Cancelar descarga</button>`
+-      : `Faltan modelos de IA: ${s.modelos_faltantes.map(esc).join(", ")}. <button onclick="descargarModelos()">Descargarlos ahora</button>`);
++  if (!s.ollama) avisos.push(`Ollama no está abierto. Ábrelo desde el menú Inicio (o reinstala). <button class="chico" onclick="revisarSalud()">Volver a revisar</button>`);
++  else if (s.modelos_faltantes.length) {
++    const d = s.descarga || {};
++    avisos.push(s.descargando
++      ? `Descargando modelos de IA: ${esc(d.mensaje||"empezando")} (${d.progreso||0} %). <button class="chico" onclick="accion('/api/salud/cancelar')">Cancelar descarga</button><div class="barra"><i style="width:${d.progreso||0}%"></i></div>`
++      : `Faltan modelos de IA: ${s.modelos_faltantes.map(esc).join(", ")}. ${d.error ? `<span class="error">${esc(d.error)}</span>` : d.cancelado ? "Cancelaste la descarga; lo ya bajado se conserva." : ""}
++         <button onclick="descargarModelos()">${d.error || d.cancelado ? "Reintentar la descarga" : "Descargarlos ahora"}</button>`);
++  }
++  if (s.disco_libre_gb != null && s.disco_libre_gb < 8) avisos.push(`Queda poco espacio en el disco (${s.disco_libre_gb} GB). Los videos y modelos ocupan mucho: libera espacio para que nada se corte a la mitad.`);
+   const c = s.complementos || {};
+@@ -265,6 +325,6 @@ async function accion(url) {
+   const r = await fetch(url, {method:"POST"});
+-  if (!r.ok) { try { alert((await r.json()).detail); } catch (e) {} }
++  if (!r.ok) avisar(await detalle(r, "No se pudo."));
+   revisarSalud();
+ }
+-async function descargarModelos() { await api("/api/salud/descargar", {method:"POST"}); abrirAprender(); }
++async function descargarModelos() { await accion("/api/salud/descargar"); }
+ 
+@@ -277,3 +337,4 @@ async function pintarAprender() {
+   const d = await api("/api/referencias"), e = d.estado || {};
+-  $("#estado-ref").innerHTML = e.error ? `<span class="error">${esc(e.error)}</span>` : esc(e.mensaje || "");
++  $("#estado-ref").innerHTML = e.error ? `<span class="error">Algo falló: ${esc(e.error)}</span> Pulsa «Reanudar» para reintentar desde donde quedó.
++      ${e.detalle ? `<details><summary>Ver el detalle técnico</summary><pre class="detalle">${esc(e.detalle)}</pre></details>` : ""}` : esc(e.mensaje || "");
+   $("#progreso-ref").style.width = (e.progreso || 0) + "%";
+@@ -316,3 +377,3 @@ async function reanudarReferencia(id) {
+   const r = await fetch(`/api/referencias/reanudar/${encodeURIComponent(id)}`, {method:"POST"});
+-  if (!r.ok) alert((await r.json()).detail || "No se pudo reanudar");
++  if (!r.ok) avisar(await detalle(r, "No se pudo reanudar"));
+   pintarAprender();
+@@ -322,3 +383,3 @@ async function pintarCerebro() {
+   const ex = c.examen;
+-  $("#cerebro-estado").innerHTML = c.error ? `<span class="error">${esc(c.error)}</span>`
++  $("#cerebro-estado").innerHTML = c.error ? `<span class="error">Algo falló: ${esc(c.error)}</span> Pulsa «Volver a estudiar todo» para reintentar; lo ya leído se conserva.`
+     : esc(c.mensaje || (c.reglas ? "Estudio terminado" : "Todavía no ha estudiado.")) +
+@@ -338,10 +399,8 @@ async function quitarReferencia(id) {
+   const r = await fetch(`/api/referencias/${encodeURIComponent(id)}`, {method:"DELETE"});
+-  if (!r.ok) alert((await r.json()).detail || "No se pudo quitar");
++  if (!r.ok) avisar(await detalle(r, "No se pudo quitar"));
+   pintarAprender();
+ }
+-async function subirReferencia(archivo) {
++function subirReferencia(archivo) {
+   const datos = new FormData(); datos.append("video", archivo);
+-  const r = await fetch("/api/referencias", {method:"POST", body:datos});
+-  if (!r.ok) alert((await r.json()).detail || "No se pudo empezar");
+-  pintarAprender();
++  subirCon("/api/referencias", datos, "#barra-subida-ref", "#btn-cancelar-subida-ref", () => { $("#archivo-ref").value = ""; pintarAprender(); });
+ }
+@@ -350,3 +409,3 @@ async function verInforme(id) {
+   const r = await fetch(`/api/referencias/${encodeURIComponent(id)}/informe`);
+-  if (!r.ok) { alert("No se encontró el informe."); return; }
++  if (!r.ok) { avisar("No se encontró el informe."); return; }
+   const d = await r.json(), f = d.ficha || {}, c = f.comprension || {};
+@@ -380,4 +439,7 @@ async function pintarPersonaje() {
+   const d = await api("/api/personaje"), e = d.estado || {}, p = d.perfil;
+-  $("#estado-pj").innerHTML = e.error ? `<span class="error">${esc(e.error)}</span>` : esc(e.mensaje || "");
++  $("#estado-pj").innerHTML = e.error ? `<span class="error">Algo falló con ${esc(e.archivo||"el clip")}: ${esc(e.error)}</span>
++      ${e.detalle ? `<details><summary>Ver el detalle técnico</summary><pre class="detalle">${esc(e.detalle)}</pre></details>` : ""}` : esc(e.mensaje || "");
+   $("#progreso-pj").style.width = (e.progreso || 0) + "%";
++  $("#btn-pausar-pj").classList.toggle("oculto", !e.trabajando);
++  $("#btn-reintentar-pj").classList.toggle("oculto", !e.puede_reintentar);
+   const lista = (t, xs) => (xs||[]).length ? `<div class="frase chips"><b>${t}:</b> ${xs.map(x => `<span>${esc(x)}</span>`).join("")}</div>` : "";
+@@ -406,7 +468,5 @@ async function pintarPersonaje() {
+ }
+-async function subirClip(archivo) {
++function subirClip(archivo) {
+   const datos = new FormData(); datos.append("video", archivo); datos.append("rol", $("#rol-clip").value);
+-  const r = await fetch("/api/personaje", {method:"POST", body:datos});
+-  if (!r.ok) alert((await r.json()).detail || "No se pudo empezar");
+-  $("#archivo-pj").value = ""; pintarPersonaje();
++  subirCon("/api/personaje", datos, "#barra-subida-pj", "#btn-cancelar-subida-pj", () => { $("#archivo-pj").value = ""; pintarPersonaje(); });
+ }
+@@ -415,3 +475,3 @@ async function quitarClip(id) {
+   const r = await fetch(`/api/personaje/${encodeURIComponent(id)}`, {method:"DELETE"});
+-  if (!r.ok) alert((await r.json()).detail || "No se pudo quitar");
++  if (!r.ok) avisar(await detalle(r, "No se pudo quitar"));
+   pintarPersonaje();
+@@ -434,3 +494,3 @@ async function eliminarProyecto(nombre) {
+   const r = await fetch(`/api/proyectos/${encodeURIComponent(nombre)}`, {method:"DELETE"});
+-  if (!r.ok) { alert((await r.json()).detail || "No se pudo eliminar"); return; }
++  if (!r.ok) { avisar(await detalle(r, "No se pudo eliminar")); return; }
+   if (actual === nombre) { actual = null; clearInterval(temporizador); mostrar("inicio"); }
+@@ -447,4 +507,5 @@ function subir(archivo) {
+   x.upload.onprogress = e => $("#barra-subida i").style.width = (100*e.loaded/e.total)+"%";
+-  x.onload = () => { fin(); const r = JSON.parse(x.responseText); abrir(r.nombre); };
+-  x.onabort = fin; x.onerror = () => { fin(); alert("No se pudo subir el video."); };
++  x.onload = () => { fin(); let r = {}; try { r = JSON.parse(x.responseText); } catch (e) {}
++    if (x.status >= 400 || !r.nombre) { avisar(r.detail || "No se pudo crear el proyecto."); return; } abrir(r.nombre); };
++  x.onabort = fin; x.onerror = () => { fin(); avisar("No se pudo subir el video: la app no responde."); };
+   x.open("POST", "/api/proyectos"); x.send(datos);
+@@ -462,2 +523,3 @@ async function abrir(nombre) {
+   clearInterval(temporizador); await refrescar(); temporizador = setInterval(refrescar, 2000);
++  $("#exportado").textContent = ""; vigilarExportar();
+ }
+@@ -473,4 +535,7 @@ async function refrescar() {
+   $("#aviso").textContent = [e.aviso, ...(e.avisos_guion||[])].filter(Boolean).join(" · ");
+-  $("#error").textContent = e.error ? "Algo falló: " + e.error : "";
+-  $("#btn-continuar").classList.toggle("oculto", d.trabajando || !(e.error || e.detenido));
++  $("#error").textContent = e.error ? "Algo falló: " + e.error + " · Pulsa «Reanudar» para reintentar desde donde quedó." : "";
++  $("#detalle-error").classList.toggle("oculto", !(e.error && e.detalle));
++  $("#detalle-error pre").textContent = e.error ? (e.detalle || "") : "";
++  if (e.interrumpido && !e.error) $("#mensaje").textContent = `Se quedó a medias (${e.progreso||0} %): la app se cerró mientras trabajaba. Lo hecho está guardado; pulsa «Reanudar».`;
++  $("#btn-continuar").classList.toggle("oculto", d.trabajando || !(e.error || e.detenido || e.interrumpido));
+   $("#btn-detener").classList.toggle("oculto", !d.trabajando);
+@@ -519,7 +584,19 @@ async function marcar(n, ok) {
+ }
++let tempExp = null;
+ async function exportar(formato) {
+   const datos = new FormData(); datos.append("formato", formato); datos.append("partes", formato==="tiktok" ? $("#partes").value : 1);
+-  $("#exportado").textContent = "Exportando…";
+-  const r = await api(`/api/proyectos/${encodeURIComponent(actual)}/exportar`, {method:"POST", body:datos});
+-  $("#exportado").textContent = "Listo: " + r.archivos.join(" · ");
++  const r = await fetch(`/api/proyectos/${encodeURIComponent(actual)}/exportar`, {method:"POST", body:datos});
++  if (!r.ok) { avisar(await detalle(r, "No se pudo exportar")); return; }
++  vigilarExportar();
++}
++async function vigilarExportar() {
++  clearTimeout(tempExp); if (!actual) return;
++  const nombre = actual, e = await api(`/api/proyectos/${encodeURIComponent(nombre)}/exportar`);
++  if (nombre !== actual) return;
++  $("#barra-exportar").classList.toggle("oculto", !e.trabajando);
++  $("#barra-exportar i").style.width = (e.progreso||0) + "%";
++  $("#btn-cancelar-exportar").classList.toggle("oculto", !e.trabajando);
++  $("#exportado").innerHTML = e.error ? `<span class="error">${esc(e.error)}</span> Pulsa otra vez «Exportar» para reintentar.`
++    : e.trabajando ? `${esc(e.mensaje||"Exportando…")} (${e.progreso||0} %)` : (e.archivos ? "Listo: " + e.archivos.map(esc).join(" · ") : esc(e.mensaje||""));
++  if (e.trabajando) tempExp = setTimeout(vigilarExportar, 1500);
+ }
+@@ -538,3 +615,7 @@ $("#archivo-ref").onchange = e => e.target.files[0] && subirReferencia(e.target.
+ $("#soltar-ref").addEventListener("drop", e => e.dataTransfer.files[0] && subirReferencia(e.dataTransfer.files[0]));
+-$("#btn-continuar").onclick = () => api(`/api/proyectos/${encodeURIComponent(actual)}/continuar`, {method:"POST"});
++$("#btn-continuar").onclick = () => api(`/api/proyectos/${encodeURIComponent(actual)}/continuar`, {method:"POST"}).then(refrescar);
++$("#btn-cancelar-exportar").onclick = () => api(`/api/proyectos/${encodeURIComponent(actual)}/exportar/cancelar`, {method:"POST"}).then(vigilarExportar);
++$("#btn-pausar-pj").onclick = () => api("/api/personaje/pausar", {method:"POST"}).then(pintarPersonaje);
++$("#btn-reintentar-pj").onclick = async () => { const r = await fetch("/api/personaje/reintentar", {method:"POST"});
++  if (!r.ok) avisar(await detalle(r, "No se pudo reanudar")); pintarPersonaje(); };
+ $("#btn-detener").onclick = () => api(`/api/proyectos/${encodeURIComponent(actual)}/detener`, {method:"POST"}).then(refrescar);
+@@ -548,3 +629,3 @@ $("#btn-estudiar").onclick = async () => {
+   const r = await fetch("/api/estudio", {method:"POST"});
+-  if (!r.ok) alert((await r.json()).detail || "No se pudo empezar"); pintarCerebro();
++  if (!r.ok) avisar(await detalle(r, "No se pudo empezar")); pintarCerebro();
+ };
+@@ -554,4 +635,5 @@ $("#btn-preguntar").onclick = async () => {
+   const datos = new FormData(); datos.append("pregunta", q);
+-  const r = await fetch("/api/preguntar", {method:"POST", body:datos}), j = await r.json();
+-  $("#respuesta").textContent = r.ok ? j.respuesta : (j.detail || "No pudo responder");
++  const r = await fetch("/api/preguntar", {method:"POST", body:datos});
++  let j = {}; try { j = await r.json(); } catch (e) {}
++  $("#respuesta").textContent = r.ok ? j.respuesta : (j.detail || "No pudo responder; vuelve a intentarlo.");
+ };
+@@ -563,3 +645,4 @@ $("#archivo-pj").onchange = e => e.target.files[0] && subirClip(e.target.files[0
+ $("#soltar-pj").addEventListener("drop", e => e.dataTransfer.files[0] && subirClip(e.dataTransfer.files[0]));
+-$("#btn-rehacer").onclick = () => api(`/api/proyectos/${encodeURIComponent(actual)}/rehacer`, {method:"POST"});
++$("#btn-rehacer").onclick = async () => { const r = await fetch(`/api/proyectos/${encodeURIComponent(actual)}/rehacer`, {method:"POST"});
++  if (!r.ok) avisar(await detalle(r, "No se pudo rehacer")); refrescar(); };
+ $("#btn-yt").onclick = () => exportar("youtube");
+@@ -588,9 +671,18 @@ async function revisarActualizacion() {
+          <a href="${esc(a.pagina)}" target="_blank" style="color:var(--amarillo)">Descargar el instalador</a>`;
+-    if (a.rapida) $("#btn-actualizar").onclick = actualizarAhora;
++    if (a.rapida) $("#btn-actualizar").onclick = () => actualizarAhora(false);
+   } catch (e) {}
+ }
+-async function actualizarAhora() {
+-  const r = await fetch("/api/actualizacion", {method:"POST"});
+-  if (!r.ok) { alert((await r.json()).detail); return; }
++async function actualizarAhora(pausar) {
++  const datos = new FormData(); if (pausar) datos.append("pausar", "true");
++  const r = await fetch("/api/actualizacion", {method:"POST", body:datos});
++  if (!r.ok) {
++    const m = await detalle(r, "No se pudo actualizar");
++    if (m === "ocupado") {
++      if (confirm("Hay trabajos en marcha. ¿Los pauso, actualizo y al volver a abrirse siguen solos desde donde quedaron?")) actualizarAhora(true);
++    } else avisar(m);
++    return;
++  }
+   $("#btn-actualizar").disabled = true;
++  $("#estado-act").innerHTML = 'Empezando… <button class="chico" id="btn-cancelar-act">Cancelar</button>';
++  $("#btn-cancelar-act").onclick = () => fetch("/api/actualizacion/cancelar", {method:"POST"});
+   const vigilar = setInterval(async () => {
+@@ -598,4 +690,9 @@ async function actualizarAhora() {
+       const e = await api("/api/actualizacion/estado");
+-      $("#estado-act").textContent = e.error || e.mensaje || "";
+-      if (e.error) clearInterval(vigilar);
++      const cancelable = !e.error && !e.cancelado && (e.progreso||0) < 10;
++      $("#estado-act").innerHTML = esc(e.error || e.mensaje || "") +
++        (cancelable ? ' <button class="chico" id="btn-cancelar-act">Cancelar</button>' : "") +
++        (e.error || e.cancelado ? ' <button class="chico" id="btn-reintentar-act">Reintentar</button>' : "");
++      if ($("#btn-cancelar-act")) $("#btn-cancelar-act").onclick = () => fetch("/api/actualizacion/cancelar", {method:"POST"});
++      if ($("#btn-reintentar-act")) $("#btn-reintentar-act").onclick = () => actualizarAhora(true);
++      if (e.error || e.cancelado) { clearInterval(vigilar); $("#btn-actualizar").disabled = false; }
+     } catch (err) {  // el servidor se está reiniciando: esperar y recargar
+@@ -606,2 +703,31 @@ async function actualizarAhora() {
+ }
++
++// ---------- ayuda ----------
++async function pintarAyuda() {
++  const [t, s] = await Promise.all([api("/api/trabajos"), api("/api/salud")]);
++  const lista = [];
++  if (t.referencia) lista.push(`estudiando el video «${esc(t.referencia)}»`);
++  if (t.estudio) lista.push("el cerebro está estudiando");
++  if (t.personaje) lista.push("estudiando un clip del personaje");
++  (t.proyectos||[]).forEach(n => lista.push(`proyecto «${esc(n)}»`));
++  (t.exportando||[]).forEach(n => lista.push(`exportando «${esc(n)}»`));
++  if (t.descarga) lista.push("descargando modelos");
++  $("#ayuda-estado").innerHTML = `<b>Trabajando ahora:</b> ${lista.length ? lista.join(" · ") : "nada"}<br>
++    <b>Espacio libre en el disco:</b> ${s.disco_libre_gb ?? "—"} GB · <b>Ollama:</b> ${s.ollama ? "abierto" : "cerrado"} · <b>FFmpeg:</b> ${s.ffmpeg ? "listo" : "falta"}`;
++  $("#btn-pausar-todo").disabled = !lista.length;
++}
++$("#btn-ayuda").onclick = async () => { $("#ayuda-msg").textContent = ""; await pintarAyuda(); $("#dlg-ayuda").showModal(); };
++$("#btn-pausar-todo").onclick = async () => {
++  await fetch("/api/pausar_todo", {method:"POST"});
++  $("#ayuda-msg").textContent = "Pausando: cada trabajo termina el paso que está haciendo y se guarda. Luego pulsa «Reanudar» en cada uno.";
++  setTimeout(pintarAyuda, 1500);
++};
++$("#btn-revisar-todo").onclick = async () => { await revisarSalud(); await pintarAyuda(); $("#ayuda-msg").textContent = "Revisado."; };
++$("#btn-abrir-carpeta").onclick = async () => { const r = await fetch("/api/abrir_carpeta", {method:"POST"});
++  $("#ayuda-msg").textContent = r.ok ? "Se abrió en el Explorador." : await detalle(r, "No se pudo abrir"); };
++$("#btn-copiar-informe").onclick = async () => {
++  const d = await api("/api/diagnostico");
++  try { await navigator.clipboard.writeText(d.texto); $("#ayuda-msg").textContent = "Informe copiado. Pégalo en el chat con Ctrl+V."; }
++  catch (e) { const w = window.open("", "_blank"); w.document.body.innerText = d.texto; $("#ayuda-msg").textContent = "Se abrió el informe en otra pestaña: cópialo de ahí."; }
++};
+ cargarLista(); revisarSalud(); revisarActualizacion();
+diff --git a/resumen_editor/actualizar.py b/resumen_editor/actualizar.py
+index cdcba63..ec91f49 100644
+--- a/resumen_editor/actualizar.py
++++ b/resumen_editor/actualizar.py
+@@ -85,4 +85,5 @@ def _reiniciar() -> None:
+ 
+-def aplicar(url_zip: str) -> None:
+-    """Baja app.zip, reemplaza el código de la app y la reinicia. Corre en segundo plano."""
++def aplicar(url_zip: str, esperar: bool = False) -> None:
++    """Baja app.zip, reemplaza el código de la app y la reinicia. Corre en segundo plano
++    (o en este mismo hilo si `esperar` es verdadero)."""
+     def trabajo():
+@@ -94,3 +95,13 @@ def aplicar(url_zip: str) -> None:
+             zip_ruta = carpeta / "app.zip"
+-            zip_ruta.write_bytes(_get(url_zip, timeout=300))
++            ultimo = None
++            for intento in range(3):  # internet inestable: lo intenta tres veces antes de rendirse
++                try:
++                    zip_ruta.write_bytes(_get(url_zip, timeout=300))
++                    break
++                except Exception as e:
++                    ultimo = e
++                    estado.update(mensaje=f"La descarga falló; reintentando ({intento + 2} de 3)…")
++                    time.sleep(5)
++            else:
++                raise RuntimeError(f"no se pudo descargar ({ultimo}). Revisa tu internet y pulsa «Reintentar».")
+             estado.update(mensaje="Revisando el paquete…", progreso=50)
+@@ -107,8 +118,14 @@ def aplicar(url_zip: str) -> None:
+             estado.update(mensaje="Instalando…", progreso=70)
+-            for c in CARPETAS:
+-                if (nuevo / c).exists():
+-                    shutil.copytree(nuevo / c, RAIZ / c, dirs_exist_ok=True)
+-            for f in ("version.txt", "requisitos.txt"):
+-                if (nuevo / f).exists():
+-                    shutil.copy2(nuevo / f, RAIZ / f)
++            try:
++                for c in CARPETAS:
++                    if (nuevo / c).exists():
++                        shutil.copytree(nuevo / c, RAIZ / c, dirs_exist_ok=True)
++                for f in ("version.txt", "requisitos.txt"):
++                    if (nuevo / f).exists():
++                        shutil.copy2(nuevo / f, RAIZ / f)
++            except Exception as e:  # se cortó a la mitad: se devuelve el código de antes para que la app siga abriendo
++                for c in CARPETAS:
++                    if (respaldo / c).exists():
++                        shutil.copytree(respaldo / c, RAIZ / c, dirs_exist_ok=True)
++                raise RuntimeError(f"se cortó al copiar los archivos ({e}); se dejó la versión anterior") from e
+             estado.update(mensaje="Listo. La app se reinicia en unos segundos…", progreso=100, listo=True)
+@@ -117,2 +134,5 @@ def aplicar(url_zip: str) -> None:
+             estado.update(error=f"No se pudo actualizar: {e}", progreso=0)
+-    threading.Thread(target=trabajo, daemon=True).start()
++    if esperar:
++        trabajo()
++    else:
++        threading.Thread(target=trabajo, daemon=True).start()
+diff --git a/resumen_editor/proyecto.py b/resumen_editor/proyecto.py
+index 7a7730c..53daaa7 100644
+--- a/resumen_editor/proyecto.py
++++ b/resumen_editor/proyecto.py
+@@ -274,3 +274,4 @@ class Proyecto:
+ 
+-    def exportar(self, formato: str = "youtube", partes: int = 1) -> list[Path]:
++    def exportar(self, formato: str = "youtube", partes: int = 1, aviso=None, parar=None) -> list[Path]:
++        """Exporta el resumen. `aviso(mensaje, progreso)` informa el avance; si `parar` se activa, se corta."""
+         cfg = estilo("montaje")["exportar"]
+@@ -278,2 +279,4 @@ class Proyecto:
+         origen = self.dir / "resumen.mp4"
++        if not origen.exists():
++            raise RuntimeError("Todavía no hay resumen armado para exportar.")
+         dur = montaje.duracion_audio(origen)
+@@ -287,5 +290,32 @@ class Proyecto:
+                 vf = f"scale={W}:{H}:force_original_aspect_ratio=decrease,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2"
+-            subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-ss", f"{dur * i / partes:.2f}",
+-                            "-t", f"{dur / partes:.2f}", "-i", str(origen), "-vf", vf, "-c:v", "libx264",
+-                            "-preset", "medium", "-crf", "19", "-c:a", "aac", "-b:a", "192k", str(destino)], check=True)
++            largo = dur / partes
++            temporal = destino.with_suffix(".parcial.mp4")
++            p = subprocess.Popen(["ffmpeg", "-loglevel", "error", "-nostats", "-progress", "pipe:1", "-y",
++                                  "-ss", f"{dur * i / partes:.2f}", "-t", f"{largo:.2f}", "-i", str(origen),
++                                  "-vf", vf, "-c:v", "libx264", "-preset", "medium", "-crf", "19", "-c:a", "aac",
++                                  "-b:a", "192k", str(temporal)],
++                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
++            try:
++                for linea in p.stdout:
++                    if parar is not None and parar.is_set():
++                        p.kill()
++                        raise Cancelado()
++                    if linea.startswith("out_time_us=") and aviso:
++                        try:
++                            hecho = int(linea.split("=")[1]) / 1e6
++                        except ValueError:
++                            continue
++                        aviso(f"Exportando para {'TikTok' if formato == 'tiktok' else 'YouTube'}"
++                              f"{f' (parte {i + 1} de {partes})' if partes > 1 else ''}",
++                              100 * (i + min(1, hecho / max(largo, 0.1))) / partes)
++                p.wait()
++                if p.returncode != 0:
++                    raise RuntimeError("FFmpeg no pudo exportar: " + (p.stderr.read() or "")[-400:])
++            except BaseException:
++                if p.poll() is None:
++                    p.kill()
++                    p.wait()
++                temporal.unlink(missing_ok=True)
++                raise
++            temporal.replace(destino)
+             salidas.append(destino)
+@@ -301,10 +331,15 @@ class Proyecto:
+             try:
+-                if not (self.analisis / "diagnostico.json").exists():
+-                    self.entender()
+-                if not (self.dir / "limpieza.json").exists():
+-                    self.limpiar()
+-                if not (self.dir / "guion.json").exists():
+-                    self.escribir_guion()
+-                self.generar_voz()
+-                self.montar()
++                from .turno import turno
++                with turno(revisar=self.revisar_parada,
++                           esperando=lambda: self.guardar_estado(
++                               mensaje="Esperando su turno: la IA está ocupada con otra tarea. Empieza sola al terminar.",
++                               error=None)):
++                    if not (self.analisis / "diagnostico.json").exists():
++                        self.entender()
++                    if not (self.dir / "limpieza.json").exists():
++                        self.limpiar()
++                    if not (self.dir / "guion.json").exists():
++                        self.escribir_guion()
++                    self.generar_voz()
++                    self.montar()
+             except Cancelado:
+diff --git a/resumen_editor/servidor.py b/resumen_editor/servidor.py
+index 86f7dae..47c29e4 100644
+--- a/resumen_editor/servidor.py
++++ b/resumen_editor/servidor.py
+@@ -15,6 +15,18 @@ from fastapi.responses import FileResponse, HTMLResponse
+ 
++from fastapi import Request
++from fastapi.responses import JSONResponse
++
+ from . import proyecto as P
+ from .config import RAIZ
++from .turno import TURNO as _turno, turno
+ 
+ app = FastAPI(title="Resumen Editor")
++
++
++@app.exception_handler(Exception)
++async def _cualquier_error(request: Request, exc: Exception):
++    """Si algo se rompe, la ventana recibe un mensaje claro y el detalle queda en registro.txt."""
++    import traceback
++    print(f"[error] {request.method} {request.url.path}: {exc}\n{traceback.format_exc()}", flush=True)
++    return JSONResponse(status_code=500, content={"detail": f"Algo falló: {exc}"})
+ INTERFAZ = RAIZ / "interfaz" / "index.html"
+@@ -117,3 +129,5 @@ def rehacer(nombre: str):
+         try:
+-            p.rehacer_marcados()
++            with turno(revisar=p.revisar_parada,
++                       esperando=lambda: p.guardar_estado(mensaje="Esperando su turno: la IA está ocupada con otra tarea.")):
++                p.rehacer_marcados()
+         except P.Cancelado:
+@@ -127,6 +141,46 @@ def rehacer(nombre: str):
+ 
++_exportes: dict[str, dict] = {}
++
++
+ @app.post("/api/proyectos/{nombre}/exportar")
+ def exportar(nombre: str, formato: str = Form("youtube"), partes: int = Form(1)):
+-    salidas = _p(nombre).exportar(formato, partes)
+-    return {"archivos": [str(s) for s in salidas]}
++    p = _p(nombre)
++    ex = _exportes.get(nombre)
++    if ex and ex["hilo"].is_alive():
++        raise HTTPException(409, "Ya está exportando; espera o cancélalo.")
++    parar = threading.Event()
++    ex = {"parar": parar, "estado": {"mensaje": "Empezando a exportar…", "progreso": 0, "formato": formato,
++                                      "partes": max(1, min(6, partes))}}
++
++    def aviso(m, pr):
++        ex["estado"].update(mensaje=m, progreso=round(pr))
++
++    def trabajo():
++        try:
++            salidas = p.exportar(formato, ex["estado"]["partes"], aviso=aviso, parar=parar)
++            ex["estado"].update(mensaje="Listo", progreso=100, archivos=[str(x) for x in salidas], error=None)
++        except P.Cancelado:
++            ex["estado"].update(mensaje="Exportación cancelada.", progreso=0, cancelado=True)
++        except Exception as e:
++            ex["estado"].update(error=f"No se pudo exportar: {e}", progreso=0)
++    ex["hilo"] = threading.Thread(target=trabajo, daemon=True)
++    _exportes[nombre] = ex
++    ex["hilo"].start()
++    return {"ok": True}
++
++
++@app.get("/api/proyectos/{nombre}/exportar")
++def ver_exportar(nombre: str):
++    ex = _exportes.get(nombre)
++    if not ex:
++        return {}
++    return dict(ex["estado"], trabajando=ex["hilo"].is_alive())
++
++
++@app.post("/api/proyectos/{nombre}/exportar/cancelar")
++def cancelar_exportar(nombre: str):
++    ex = _exportes.get(nombre)
++    if ex:
++        ex["parar"].set()
++    return {"ok": True}
+ 
+@@ -171,5 +225,10 @@ def salud():
+     from . import complementos
++    try:
++        libre = round(shutil.disk_usage(P.DATOS).free / 1e9, 1)
++    except Exception:
++        libre = None
+     return {"ollama": ok_ollama, "modelos_faltantes": faltan, "ffmpeg": shutil.which("ffmpeg") is not None,
+-            "complementos": complementos.estado(),
+-            "descargando": _descarga["hilo"] is not None and _descarga["hilo"].is_alive()}
++            "complementos": complementos.estado(), "disco_libre_gb": libre,
++            "descargando": _descarga["hilo"] is not None and _descarga["hilo"].is_alive(),
++            "descarga": _descarga["estado"]}
+ 
+@@ -191,3 +250,3 @@ def cancelar_complementos():
+ 
+-_descarga = {"hilo": None, "parar": threading.Event()}
++_descarga = {"hilo": None, "parar": threading.Event(), "estado": {}}
+ 
+@@ -204,3 +263,3 @@ def descargar_modelos():
+             raise P.Cancelado()
+-        _estado_ref(mensaje=msg, progreso=round(p), error=None)
++        _descarga["estado"] = {"mensaje": msg, "progreso": round(p), "error": None}
+ 
+@@ -216,8 +275,8 @@ def descargar_modelos():
+                 except Exception as e:
+-                    _estado_ref(error=f"No se pudo descargar {m}: {e}. Pulsa «Descargarlos ahora» para reintentar.")
++                    _descarga["estado"] = {"error": f"No se pudo descargar {m}: {e}", "progreso": 0}
+                     return
+-            _estado_ref(mensaje="Modelos listos", progreso=100)
++            _descarga["estado"] = {"mensaje": "Modelos listos", "progreso": 100, "error": None}
+         except P.Cancelado:
+-            _estado_ref(mensaje="Descarga cancelada. Lo ya bajado se conserva; puedes reanudarla cuando quieras.",
+-                        progreso=0)
++            _descarga["estado"] = {"mensaje": "Descarga cancelada. Lo ya bajado se conserva.", "progreso": 0,
++                                   "cancelado": True}
+     _descarga["hilo"] = threading.Thread(target=trabajo, daemon=True)
+@@ -266,4 +325,3 @@ def referencias():
+ _ref = {"hilo": None, "parar": threading.Event()}
+-# la tarjeta de 4 GB solo aguanta un trabajo de IA a la vez: estudiar videos, el personaje y el repaso se turnan
+-_turno = threading.Lock()
++# la tarjeta de 4 GB solo aguanta un trabajo de IA a la vez: el turno se comparte (ver turno.py)
+ 
+@@ -291,5 +349,5 @@ def _empezar_estudio(destino) -> None:
+         try:
+-            _estado_ref(video=destino.name, video_id=aprender.ident(destino), error=None,
+-                        mensaje="Esperando su turno (la IA está ocupada con otra tarea)…", progreso=1, pausado=False)
+-            with _turno:
++            _estado_ref(video=destino.name, video_id=aprender.ident(destino), error=None, detalle=None,
++                        mensaje="Empezando", progreso=1, pausado=False)
++            with turno(revisar=lambda: aviso("Esperando su turno (la IA está ocupada con otra tarea)…", 1)):
+                 _estado_ref(mensaje="Empezando")
+@@ -407,3 +465,3 @@ def _repasar(forzar: bool = False) -> None:
+         try:
+-            with _turno:
++            with turno(revisar=lambda: aviso("", 0)):
+                 estudio.estudiar(aviso=aviso, forzar=forzar)
+@@ -466,3 +524,22 @@ def preguntar(pregunta: str = Form(...)):
+ # ---------- el personaje: estudia los clips de cómo debe hablar el mapache ----------
+-_pj = {"hilo": None, "estado": {}}
++_pj = {"hilo": None, "parar": threading.Event(), "perfil_hilo": None}
++
++
++def _estado_pj(**campos) -> dict:
++    """El estado del personaje se guarda en disco: si la app se cierra, se puede reintentar al volver."""
++    from .cerebro import personaje
++    ruta = personaje.CARPETA / "_estado.json"
++    ruta.parent.mkdir(parents=True, exist_ok=True)
++    try:
++        e = json.loads(ruta.read_text(encoding="utf-8")) if ruta.exists() else {}
++    except Exception:
++        e = {}
++    if campos:
++        e.update(campos)
++        ruta.write_text(json.dumps(e, ensure_ascii=False), encoding="utf-8")
++    return e
++
++
++def _pj_trabajando() -> bool:
++    return any(h is not None and h.is_alive() for h in (_pj["hilo"], _pj["perfil_hilo"]))
+ 
+@@ -479,4 +556,40 @@ def ver_personaje():
+                                                          "palabras_s", "entonacion")} for x in d["lineas"]]})
+-    return {"perfil": personaje.perfil(), "clips": clips,
+-            "estado": dict(_pj["estado"], trabajando=_pj["hilo"] is not None and _pj["hilo"].is_alive())}
++    e = dict(_estado_pj(), trabajando=_pj_trabajando())
++    archivo = e.get("archivo")
++    e["puede_reintentar"] = (not e["trabajando"] and bool(archivo) and (e.get("error") or e.get("pausado")
++                             or (0 < (e.get("progreso") or 0) < 100))
++                             and (personaje_videos() / archivo).exists())
++    return {"perfil": personaje.perfil(), "clips": clips, "estado": e}
++
++
++def personaje_videos() -> Path:
++    from .cerebro import aprender
++    return aprender.DATOS / "personaje_videos"
++
++
++def _empezar_personaje(destino: Path, rol: str) -> None:
++    from .cerebro import personaje
++    _pj["parar"].clear()
++
++    def aviso(m, p):
++        if _pj["parar"].is_set():
++            raise P.Cancelado()
++        _estado_pj(mensaje=m, progreso=round(p))
++
++    def trabajo():
++        try:
++            _estado_pj(archivo=destino.name, rol=rol, error=None, detalle=None, pausado=False,
++                       mensaje="Empezando", progreso=1)
++            with turno(revisar=lambda: aviso("Esperando su turno (la IA está ocupada con otra tarea)…", 1)):
++                personaje.estudiar_clip(destino, rol, aviso)
++                personaje.armar_perfil(aviso)
++            _estado_pj(mensaje=f"Personaje actualizado con {destino.name}. Ahora repasa lo nuevo.", progreso=100)
++            _repasar()
++        except P.Cancelado:
++            _estado_pj(mensaje=f"En pausa: {destino.name}. Pulsa «Reanudar» para seguir.", pausado=True)
++        except Exception as e:
++            import traceback
++            _estado_pj(error=str(e), detalle=traceback.format_exc()[-1500:])
++    _pj["hilo"] = threading.Thread(target=trabajo, daemon=True)
++    _pj["hilo"].start()
+ 
+@@ -485,8 +598,7 @@ def ver_personaje():
+ async def nuevo_clip_personaje(video: UploadFile = File(...), rol: str = Form("todo")):
+-    from .cerebro import aprender, personaje
+-    if _pj["hilo"] is not None and _pj["hilo"].is_alive():
+-        raise HTTPException(409, "Ya está estudiando un clip del personaje; espera a que termine.")
++    if _pj_trabajando():
++        raise HTTPException(409, "Ya está estudiando un clip del personaje; espera o pausa ese primero.")
+     if rol not in ("calma", "rabia", "todo"):
+         rol = "todo"
+-    destino = aprender.DATOS / "personaje_videos" / Path(video.filename).name
++    destino = personaje_videos() / Path(video.filename).name
+     destino.parent.mkdir(parents=True, exist_ok=True)
+@@ -494,5 +606,29 @@ async def nuevo_clip_personaje(video: UploadFile = File(...), rol: str = Form("t
+         shutil.copyfileobj(video.file, f)
++    _empezar_personaje(destino, rol)
++    return {"ok": True}
++
++
++@app.post("/api/personaje/pausar")
++def pausar_personaje():
++    if _pj["hilo"] is not None and _pj["hilo"].is_alive():
++        _pj["parar"].set()
++        _estado_pj(mensaje="Pausando… (termina el paso que está haciendo y se guarda)")
++    return {"ok": True}
+ 
+-    def aviso(m, p):
+-        _pj["estado"] = {"mensaje": m, "progreso": round(p), "archivo": destino.name}
++
++@app.post("/api/personaje/reintentar")
++def reintentar_personaje():
++    if _pj_trabajando():
++        raise HTTPException(409, "Ya está trabajando.")
++    e = _estado_pj()
++    destino = personaje_videos() / (e.get("archivo") or "")
++    if not e.get("archivo") or not destino.exists():
++        raise HTTPException(404, "No encontré el clip; vuelve a soltarlo en la caja.")
++    _empezar_personaje(destino, e.get("rol") or "todo")
++    return {"ok": True}
++
++
++def _rehacer_perfil() -> None:
++    """Rehace la personalidad en segundo plano (espera su turno sin bloquear la ventana)."""
++    from .cerebro import personaje
+ 
+@@ -500,13 +636,15 @@ async def nuevo_clip_personaje(video: UploadFile = File(...), rol: str = Form("t
+         try:
+-            aviso("Esperando su turno (la IA está ocupada con otra tarea)…", 1)
+-            with _turno:
+-                personaje.estudiar_clip(destino, rol, aviso)
+-                personaje.armar_perfil(aviso)
+-            aviso(f"Personaje actualizado con {destino.name}. Ahora repasa lo nuevo.", 100)
++            if any(personaje.CARPETA.glob("*/lineas.json")):
++                _estado_pj(mensaje="Rehaciendo la personalidad sin ese clip…", progreso=90, error=None)
++                with turno():
++                    personaje.armar_perfil()
++                _estado_pj(mensaje="Personalidad actualizada.", progreso=100)
++            else:
++                personaje.PERFIL.unlink(missing_ok=True)
++                _estado_pj(mensaje="", progreso=0, archivo=None, error=None)
+             _repasar()
+         except Exception as e:
+-            _pj["estado"] = {"error": str(e), "archivo": destino.name}
+-    _pj["hilo"] = threading.Thread(target=trabajo, daemon=True)
+-    _pj["hilo"].start()
+-    return {"ok": True}
++            _estado_pj(error=f"No se pudo rehacer la personalidad: {e}")
++    _pj["perfil_hilo"] = threading.Thread(target=trabajo, daemon=True)
++    _pj["perfil_hilo"].start()
+ 
+@@ -516,10 +654,6 @@ def quitar_clip_personaje(video_id: str):
+     from .cerebro import personaje
+-    if _pj["hilo"] is not None and _pj["hilo"].is_alive():
+-        raise HTTPException(409, "Está estudiando un clip; espera a que termine.")
++    if _pj_trabajando():
++        raise HTTPException(409, "Está estudiando un clip; páusalo o espera a que termine.")
+     personaje.quitar(video_id)
+-    if any(personaje.CARPETA.glob("*/lineas.json")):
+-        with _turno:
+-            personaje.armar_perfil()
+-    else:
+-        personaje.PERFIL.unlink(missing_ok=True)
++    _rehacer_perfil()
+     return {"ok": True}
+@@ -535,3 +669,4 @@ def _al_arrancar() -> None:
+         time.sleep(5)
+-    else:
++    _reanudar_tras_actualizar()
++    if not ia.disponible():
+         return
+@@ -554,12 +689,179 @@ def ver_actualizacion():
+ 
++REANUDAR = P.DATOS / "reanudar_al_abrir.json"
++
++
++def _trabajos() -> dict:
++    """Lo que está trabajando ahora mismo."""
++    return {"referencia": _estado_ref().get("video_id") if _ref["hilo"] is not None and _ref["hilo"].is_alive() else None,
++            "estudio": _est["hilo"] is not None and _est["hilo"].is_alive(),
++            "personaje": _pj["hilo"] is not None and _pj["hilo"].is_alive(),
++            "proyectos": [n for n, p in _abiertos.items() if p.trabajando],
++            "exportando": [n for n, x in _exportes.items() if x["hilo"].is_alive()],
++            "descarga": _descarga["hilo"] is not None and _descarga["hilo"].is_alive()}
++
++
++def _hay_trabajo(t: dict) -> bool:
++    return any(bool(v) for v in t.values())
++
++
++def _pausar_todo() -> dict:
++    t = _trabajos()
++    if t["referencia"]:
++        _ref["parar"].set()
++    if t["estudio"]:
++        _est["parar"].set()
++    if t["personaje"]:
++        _pj["parar"].set()
++    for n in t["proyectos"]:
++        _abiertos[n].detener()
++    for n in t["exportando"]:
++        _exportes[n]["parar"].set()
++    if t["descarga"]:
++        _descarga["parar"].set()
++    return t
++
++
++def _reanudar_tras_actualizar() -> None:
++    """Si la app se cerró para actualizarse, retoma lo que estaba haciendo."""
++    if not REANUDAR.exists():
++        return
++    try:
++        t = json.loads(REANUDAR.read_text(encoding="utf-8"))
++    except Exception:
++        t = {}
++    REANUDAR.unlink(missing_ok=True)
++    try:
++        for n in t.get("proyectos") or []:
++            if (P.PROYECTOS / n).is_dir():
++                pr = _p(n)
++                pr.guardar_estado(error=None, detenido=False)
++                pr.correr_todo()
++        if t.get("referencia"):
++            v = _video_de(t["referencia"])
++            if v is not None:
++                _empezar_estudio(v)
++        if t.get("personaje"):
++            e = _estado_pj()
++            destino = personaje_videos() / (e.get("archivo") or "")
++            if e.get("archivo") and destino.exists():
++                _empezar_personaje(destino, e.get("rol") or "todo")
++        if t.get("estudio"):
++            from .cerebro import estudio
++            estudio._estado(pausado=False)
++            _repasar(forzar=True)
++        if t.get("descarga"):
++            descargar_modelos()
++    except Exception as e:
++        print(f"[error] al reanudar tras actualizar: {e}", flush=True)
++
++
++_act = {"hilo": None, "cancelar": threading.Event()}
++
++
+ @app.post("/api/actualizacion")
+-def hacer_actualizacion():
++def hacer_actualizacion(pausar: bool = Form(False)):
++    """Actualiza. Si hay trabajos en marcha y `pausar` es verdadero, los pausa, actualiza y al reabrir los retoma."""
+     from . import actualizar
++    if _act["hilo"] is not None and _act["hilo"].is_alive():
++        raise HTTPException(409, "Ya se está actualizando.")
+     info = actualizar.buscar()
++    if info.get("error"):
++        raise HTTPException(409, f"No se pudo revisar si hay versión nueva: {info['error']}")
+     if not info.get("hay") or not info.get("rapida") or not info.get("app_zip"):
+         raise HTTPException(409, "Esta versión necesita el instalador completo.")
+-    ocupado = [h for h in (_ref["hilo"], _est["hilo"], _pj["hilo"]) if h is not None and h.is_alive()]
+-    if any(p.trabajando for p in _abiertos.values()) or ocupado:
+-        raise HTTPException(409, "Espera a que termine (o detén) lo que está trabajando antes de actualizar.")
+-    actualizar.aplicar(info["app_zip"])
++    t = _trabajos()
++    if _hay_trabajo(t) and not pausar:
++        raise HTTPException(409, "ocupado")
++    _act["cancelar"].clear()
++    actualizar.estado.update(mensaje="Preparando…", progreso=1, error=None, listo=False, cancelado=False)
++
++    def trabajo():
++        import time
++        if _hay_trabajo(t):
++            REANUDAR.write_text(json.dumps(t, ensure_ascii=False), encoding="utf-8")
++            _pausar_todo()
++            inicio = time.time()
++            while _hay_trabajo(_trabajos()):
++                if _act["cancelar"].is_set():
++                    REANUDAR.unlink(missing_ok=True)
++                    actualizar.estado.update(mensaje="Actualización cancelada. Lo pausado sigue en pausa: "
++                                                     "pulsa «Reanudar» donde quieras.", progreso=0, cancelado=True)
++                    return
++                espera = int(time.time() - inicio)
++                actualizar.estado.update(mensaje=f"Pausando lo que estaba trabajando (termina el paso en curso y se "
++                                                 f"guarda)… {espera} s", progreso=5)
++                time.sleep(1)
++        if _act["cancelar"].is_set():
++            REANUDAR.unlink(missing_ok=True)
++            actualizar.estado.update(mensaje="Actualización cancelada.", progreso=0, cancelado=True)
++            return
++        actualizar.aplicar(info["app_zip"], esperar=True)
++        if actualizar.estado.get("error"):
++            REANUDAR.unlink(missing_ok=True)  # no se actualizó: lo pausado queda para reanudar a mano
++    _act["hilo"] = threading.Thread(target=trabajo, daemon=True)
++    _act["hilo"].start()
++    return {"ok": True, "pausando": _hay_trabajo(t)}
++
++
++@app.post("/api/actualizacion/cancelar")
++def cancelar_actualizacion():
++    _act["cancelar"].set()
++    return {"ok": True}
++
++
++@app.post("/api/pausar_todo")
++def pausar_todo():
++    return {"pausando": _pausar_todo()}
++
++
++@app.get("/api/trabajos")
++def ver_trabajos():
++    return _trabajos()
++
++
++# ---------- ayuda: diagnóstico para encontrar fallas ----------
++@app.get("/api/diagnostico")
++def diagnostico():
++    """Un informe en texto con todo lo que sirve para encontrar una falla. Se copia y se pega en el chat."""
++    import platform
++    from . import actualizar, complementos
++    partes = [f"Resumen Editor {actualizar.version_local()} · {platform.platform()} · Python {platform.python_version()}"]
++    try:
++        partes.append("Salud: " + json.dumps(salud(), ensure_ascii=False))
++    except Exception as e:
++        partes.append(f"Salud: no se pudo leer ({e})")
++    partes.append("Trabajando: " + json.dumps(_trabajos(), ensure_ascii=False))
++    try:
++        partes.append("Videos de referencia: " + json.dumps(_estado_ref(), ensure_ascii=False)[:2500])
++    except Exception:
++        pass
++    try:
++        from .cerebro import estudio
++        e = {k: v for k, v in estudio.estado().items() if k != "examen"}
++        partes.append("Estudio: " + json.dumps(e, ensure_ascii=False)[:1500])
++    except Exception:
++        pass
++    partes.append("Personaje: " + json.dumps(_estado_pj(), ensure_ascii=False)[:2500])
++    for pr in P.listar():
++        if pr.get("error"):
++            partes.append(f"Proyecto {pr['nombre']}: {pr.get('error')}\n{(pr.get('detalle') or '')[-1200:]}")
++    for n, x in _exportes.items():
++        if x["estado"].get("error"):
++            partes.append(f"Exportar {n}: {x['estado']['error']}")
++    partes.append("Actualización: " + json.dumps(actualizar.estado, ensure_ascii=False))
++    for nombre in ("registro.txt", "complementos_pip.log"):
++        ruta = P.DATOS / nombre
++        if ruta.exists():
++            lineas = ruta.read_text(encoding="utf-8", errors="replace").splitlines()[-60:]
++            partes.append(f"--- últimas líneas de {nombre} ---\n" + "\n".join(lineas))
++    return {"texto": "\n\n".join(partes)}
++
++
++@app.post("/api/abrir_carpeta")
++def abrir_carpeta():
++    """Abre en el Explorador la carpeta donde la app guarda todo."""
++    import os
++    if os.name != "nt":
++        raise HTTPException(409, "Solo funciona en Windows.")
++    os.startfile(str(P.DATOS))  # noqa: S606
+     return {"ok": True}
+diff --git a/resumen_editor/turno.py b/resumen_editor/turno.py
+new file mode 100644
+index 0000000..99d041d
+--- /dev/null
++++ b/resumen_editor/turno.py
+@@ -0,0 +1,32 @@
++"""Turno de la tarjeta de video.
++
++La tarjeta de 4 GB solo aguanta un trabajo de IA a la vez. Proyectos, videos de referencia, el personaje
++y el estudio del cerebro piden turno aquí; mientras esperan, se pueden pausar.
++"""
++from __future__ import annotations
++
++import threading
++from contextlib import contextmanager
++
++TURNO = threading.Lock()
++
++
++@contextmanager
++def turno(revisar=None, esperando=None):
++    """Espera el turno. `revisar` se llama cada 2 s (puede lanzar una excepción para dejar de esperar);
++    `esperando` se llama una vez si hay que esperar, para avisar en la ventana."""
++    avisado = False
++    while not TURNO.acquire(timeout=2):
++        if revisar:
++            revisar()
++        if esperando and not avisado:
++            esperando()
++            avisado = True
++    try:
++        yield
++    finally:
++        TURNO.release()
++
++
++def ocupado() -> bool:
++    return TURNO.locked()
