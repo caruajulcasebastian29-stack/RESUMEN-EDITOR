@@ -16,7 +16,27 @@ RAIZ = Path(__file__).resolve().parents[1]          # carpeta de la app
 BASE = RAIZ.parent                                   # carpeta de instalación
 
 
+def _sin_ventanas() -> None:
+    """En Windows, cada FFmpeg o pip que la app lanza abriría una ventana negra que aparece y se
+    cierra. Aquí se pide a Windows que esos procesos trabajen ocultos."""
+    if os.name != "nt":
+        return
+    import subprocess
+    original = subprocess.Popen.__init__
+    if getattr(original, "_oculto", False):
+        return
+
+    def iniciar(self, *args, **kwargs):
+        if not kwargs.get("creationflags"):
+            kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+        original(self, *args, **kwargs)
+
+    iniciar._oculto = True
+    subprocess.Popen.__init__ = iniciar
+
+
 def _preparar() -> None:
+    _sin_ventanas()
     herramientas = [BASE / "ffmpeg" / "bin", BASE / "rhubarb"]
     os.environ["PATH"] = os.pathsep.join([str(h) for h in herramientas if h.exists()] + [os.environ.get("PATH", "")])
     rhubarb = BASE / "rhubarb" / "rhubarb.exe"
