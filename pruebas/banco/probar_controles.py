@@ -1,5 +1,6 @@
 """Prueba de los controles nuevos con funciones falsas (sin IA ni FFmpeg)."""
-import json, os, sys, time, threading
+import json, os, sys, time, threading, faulthandler
+faulthandler.dump_traceback_later(240, exit=True)  # si algo se cuelga, muestra dónde
 from pathlib import Path
 raiz = Path(sys.argv[1]); sys.path.insert(0, str(raiz))
 os.environ["RESUMEN_EDITOR_DATOS"] = sys.argv[2]
@@ -11,7 +12,7 @@ from resumen_editor import actualizar
 
 fallos = []
 def ok(c, m):
-    print(("ok   " if c else "FALLA ") + m)
+    print(("ok   " if c else "FALLA ") + m, flush=True)
     if not c: fallos.append(m)
 def esperar(f, t=20):
     fin = time.time() + t
@@ -130,5 +131,5 @@ ok(c.get("/api/salud").json().get("disco_libre_gb") is not None, "salud: espacio
 r = c.get("/")
 ok(r.status_code == 200 and "btn-ayuda" in r.text, "ventana: tiene el botón Ayuda")
 
-print(f"== fallos: {len(fallos)}")
+print(f"== fallos: {len(fallos)}", flush=True)
 os._exit(1 if fallos else 0)

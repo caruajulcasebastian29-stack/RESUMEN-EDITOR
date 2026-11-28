@@ -29,7 +29,7 @@ PY
 
 # los controles
 D=$(mktemp -d); head -c 1000 /dev/urandom > $D.mp4
-timeout 600 python pruebas/banco/probar_controles.py "$PWD" "$D" "$D.mp4" 2>&1 | grep -v Warning | tee salida/controles.txt
+timeout 600 python -u pruebas/banco/probar_controles.py "$PWD" "$D" "$D.mp4" 2>&1 | tee salida/controles.txt
 grep -q "== fallos: 0" salida/controles.txt || fallos=$((fallos+1))
 
 # exportación real: con avance, en partes, y se puede cancelar sin dejar archivos a medias
