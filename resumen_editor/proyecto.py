@@ -272,10 +272,13 @@ class Proyecto:
         self.generar_voz(solo=rehechos)
         self.montar(solo=rehechos)
 
-    def exportar(self, formato: str = "youtube", partes: int = 1) -> list[Path]:
+    def exportar(self, formato: str = "youtube", partes: int = 1, aviso=None, parar=None) -> list[Path]:
+        """Exporta el resumen. `aviso(mensaje, progreso)` informa el avance; si `parar` se activa, se corta."""
         cfg = estilo("montaje")["exportar"]
         W, H = cfg[formato]
         origen = self.dir / "resumen.mp4"
+        if not origen.exists():
+            raise RuntimeError("Todavía no hay resumen armado para exportar.")
         dur = montaje.duracion_audio(origen)
         salidas = []
         for i in range(partes):
@@ -285,9 +288,36 @@ class Proyecto:
                       f"[b]scale={W}:-2[c];[f][c]overlay=(W-w)/2:(H-h)/2")
             else:
                 vf = f"scale={W}:{H}:force_original_aspect_ratio=decrease,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2"
-            subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-ss", f"{dur * i / partes:.2f}",
-                            "-t", f"{dur / partes:.2f}", "-i", str(origen), "-vf", vf, "-c:v", "libx264",
-                            "-preset", "medium", "-crf", "19", "-c:a", "aac", "-b:a", "192k", str(destino)], check=True)
+            largo = dur / partes
+            temporal = destino.with_suffix(".parcial.mp4")
+            p = subprocess.Popen(["ffmpeg", "-loglevel", "error", "-nostats", "-progress", "pipe:1", "-y",
+                                  "-ss", f"{dur * i / partes:.2f}", "-t", f"{largo:.2f}", "-i", str(origen),
+                                  "-vf", vf, "-c:v", "libx264", "-preset", "medium", "-crf", "19", "-c:a", "aac",
+                                  "-b:a", "192k", str(temporal)],
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            try:
+                for linea in p.stdout:
+                    if parar is not None and parar.is_set():
+                        p.kill()
+                        raise Cancelado()
+                    if linea.startswith("out_time_us=") and aviso:
+                        try:
+                            hecho = int(linea.split("=")[1]) / 1e6
+                        except ValueError:
+                            continue
+                        aviso(f"Exportando para {'TikTok' if formato == 'tiktok' else 'YouTube'}"
+                              f"{f' (parte {i + 1} de {partes})' if partes > 1 else ''}",
+                              100 * (i + min(1, hecho / max(largo, 0.1))) / partes)
+                p.wait()
+                if p.returncode != 0:
+                    raise RuntimeError("FFmpeg no pudo exportar: " + (p.stderr.read() or "")[-400:])
+            except BaseException:
+                if p.poll() is None:
+                    p.kill()
+                    p.wait()
+                temporal.unlink(missing_ok=True)
+                raise
+            temporal.replace(destino)
             salidas.append(destino)
         return salidas
 
@@ -299,14 +329,19 @@ class Proyecto:
 
         def trabajo():
             try:
-                if not (self.analisis / "diagnostico.json").exists():
-                    self.entender()
-                if not (self.dir / "limpieza.json").exists():
-                    self.limpiar()
-                if not (self.dir / "guion.json").exists():
-                    self.escribir_guion()
-                self.generar_voz()
-                self.montar()
+                from .turno import turno
+                with turno(revisar=self.revisar_parada,
+                           esperando=lambda: self.guardar_estado(
+                               mensaje="Esperando su turno: la IA está ocupada con otra tarea. Empieza sola al terminar.",
+                               error=None)):
+                    if not (self.analisis / "diagnostico.json").exists():
+                        self.entender()
+                    if not (self.dir / "limpieza.json").exists():
+                        self.limpiar()
+                    if not (self.dir / "guion.json").exists():
+                        self.escribir_guion()
+                    self.generar_voz()
+                    self.montar()
             except Cancelado:
                 if self.dir.exists():
                     self.guardar_estado(mensaje="En pausa. Lo hecho hasta aquí está guardado; «Reanudar» sigue desde ahí.",

@@ -68,6 +68,9 @@
   .chips span { display:inline-block; background:var(--fondo); border:1px solid var(--borde); border-radius:12px; padding:2px 9px; margin:2px; font-size:12px; }
   textarea { width:100%; background:var(--fondo); border:1px solid var(--borde); color:var(--texto); border-radius:8px; padding:8px; font:inherit; }
   details summary { cursor:pointer; color:var(--suave); margin:8px 0; }
+  #aviso-flotante { position:fixed; right:18px; bottom:18px; max-width:420px; background:var(--panel); border:1px solid var(--rojo);
+                    border-radius:10px; padding:12px 14px; font-size:13px; z-index:50; box-shadow:0 6px 24px #0008; }
+  pre.detalle { white-space:pre-wrap; font-size:11px; color:var(--suave); max-height:220px; overflow:auto; }
 </style>
 </head>
 <body>
@@ -79,7 +82,9 @@
   <button id="btn-aprender">Aprender</button>
   <button id="btn-personaje">Personaje</button>
   <button id="btn-ajustes">Ajustes</button>
+  <button id="btn-ayuda">Ayuda</button>
 </header>
+<div id="aviso-flotante" class="oculto"></div>
 
 <main>
   <div class="panel oculto" id="salud" style="border-color:var(--rojo)"></div>
@@ -123,6 +128,8 @@
       <p style="color:var(--suave);font-size:13px;margin-top:0">La app estudia cortes, transiciones, música, voz, narración, ganchos y el personaje del canal, y lo guarda en su memoria. Tarda: va lento pero seguro.</p>
       <div id="soltar-ref" class="soltar">Arrastra aquí un resumen de otro canal (MP4)<br><small>o haz clic para elegirlo</small></div>
       <input type="file" id="archivo-ref" accept="video/*" class="oculto">
+      <div class="barra oculto" id="barra-subida-ref"><i></i></div>
+      <button id="btn-cancelar-subida-ref" class="oculto chico" style="margin-top:8px">Cancelar subida</button>
       <div id="estado-ref" style="margin-top:12px"></div>
       <div class="barra"><i id="progreso-ref"></i></div>
       <div class="acciones"><button id="btn-detener-ref" class="oculto">⏸ Pausar</button>
@@ -148,8 +155,12 @@
         </select></label>
       <div id="soltar-pj" class="soltar" style="margin-top:10px">Arrastra aquí un clip (MP4)<br><small>o haz clic para elegirlo</small></div>
       <input type="file" id="archivo-pj" accept="video/*,audio/*" class="oculto">
+      <div class="barra oculto" id="barra-subida-pj"><i></i></div>
+      <button id="btn-cancelar-subida-pj" class="oculto chico" style="margin-top:8px">Cancelar subida</button>
       <div id="estado-pj" style="margin-top:12px"></div>
       <div class="barra"><i id="progreso-pj"></i></div>
+      <div class="acciones"><button id="btn-pausar-pj" class="oculto">⏸ Pausar</button>
+        <button id="btn-reintentar-pj" class="oculto">▶ Reanudar / reintentar</button></div>
     </div>
     <div class="panel"><h2>Su personalidad</h2><div id="perfil-pj"></div></div>
     <div class="panel"><h2>Clips estudiados</h2><div id="clips-pj"></div></div>
@@ -167,6 +178,7 @@
       <div class="barra"><i id="progreso"></i></div>
       <p class="aviso" id="aviso"></p>
       <p class="error" id="error"></p>
+      <details id="detalle-error" class="oculto"><summary>Ver el detalle técnico</summary><pre class="detalle"></pre></details>
       <div class="acciones">
         <button id="btn-volver">← Volver a proyectos</button>
         <button id="btn-detener" class="oculto">⏸ Pausar</button>
@@ -195,6 +207,8 @@
         <button id="btn-tt">Exportar para TikTok</button>
         <select id="partes" title="Partes para TikTok"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option></select>
       </p>
+      <div class="barra oculto" id="barra-exportar"><i></i></div>
+      <button id="btn-cancelar-exportar" class="oculto chico" style="margin-top:8px">Cancelar exportación</button>
       <p id="exportado" class="aviso"></p>
     </div>
     <div class="panel oculto" id="panel-guion">
@@ -203,6 +217,22 @@
     </div>
   </section>
 </main>
+
+<dialog id="dlg-ayuda" style="width:min(560px,94vw)">
+  <h3 style="margin-top:0">Ayuda</h3>
+  <div id="ayuda-estado" class="frase"></div>
+  <div class="acciones">
+    <button id="btn-pausar-todo">⏸ Pausar todo lo que está trabajando</button>
+    <button id="btn-revisar-todo">Volver a revisar el equipo</button>
+  </div>
+  <div class="acciones">
+    <button id="btn-copiar-informe" class="principal">Copiar informe de fallas</button>
+    <button id="btn-abrir-carpeta">Abrir la carpeta de la app</button>
+  </div>
+  <p style="color:var(--suave);font-size:13px">Si algo falla, pulsa «Copiar informe de fallas» y pégalo en el chat: trae la versión, el estado de cada trabajo y los últimos errores. No incluye tus claves.</p>
+  <p id="ayuda-msg" class="aviso"></p>
+  <p style="text-align:right"><button onclick="document.getElementById('dlg-ayuda').close()">Cerrar</button></p>
+</dialog>
 
 <dialog id="dlg-ajustes">
   <form method="dialog" id="form-ajustes">
@@ -228,6 +258,31 @@ const $ = s => document.querySelector(s);
 const api = (url, opciones) => fetch(url, opciones).then(r => r.json());
 const mmss = s => `${String(Math.floor(s/60)).padStart(2,"0")}:${String(Math.floor(s%60)).padStart(2,"0")}`;
 const esc = t => String(t).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+let tempAviso = null;
+function avisar(texto) {
+  const a = $("#aviso-flotante"); a.innerHTML = esc(texto) + ' <button class="chico" style="margin-left:6px">Cerrar</button>';
+  a.querySelector("button").onclick = () => a.classList.add("oculto");
+  a.classList.remove("oculto"); clearTimeout(tempAviso); tempAviso = setTimeout(() => a.classList.add("oculto"), 12000);
+}
+async function detalle(r, porDefecto) { try { return (await r.json()).detail || porDefecto; } catch (e) { return porDefecto; } }
+// ningún error queda escondido: si algo de la ventana falla, se avisa abajo a la derecha
+window.addEventListener("unhandledrejection", e => {
+  const m = String(e.reason && e.reason.message || e.reason || "");
+  avisar(m.includes("fetch") ? "La app no responde. ¿Se cerró? Vuelve a abrirla desde el acceso directo." : "Algo falló en la ventana: " + m);
+});
+// sube un archivo mostrando el avance, con botón para cancelar
+function subirCon(url, datos, barra, boton, alTerminar) {
+  const x = new XMLHttpRequest();
+  $(barra).classList.remove("oculto"); $(boton).classList.remove("oculto");
+  const fin = () => { $(barra).classList.add("oculto"); $(boton).classList.add("oculto"); $(barra + " i").style.width = "0"; };
+  x.upload.onprogress = e => $(barra + " i").style.width = (100*e.loaded/e.total) + "%";
+  x.onload = () => { fin(); let j = {}; try { j = JSON.parse(x.responseText); } catch (e) {}
+    if (x.status >= 400) avisar(j.detail || "No se pudo empezar."); alTerminar(x.status < 400, j); };
+  x.onabort = () => { fin(); alTerminar(false, {}); };
+  x.onerror = () => { fin(); avisar("No se pudo subir el archivo: la app no responde."); alTerminar(false, {}); };
+  $(boton).onclick = () => x.abort();
+  x.open("POST", url); x.send(datos);
+}
 
 function mostrar(vista) {
   $("#vista-inicio").classList.toggle("oculto", vista !== "inicio");
@@ -242,10 +297,15 @@ async function revisarSalud() {
   const s = await api("/api/salud");
   const avisos = [];
   if (!s.ffmpeg) avisos.push("Falta FFmpeg. Vuelve a ejecutar el instalador.");
-  if (!s.ollama) avisos.push("Ollama no está abierto. Ábrelo desde el menú Inicio (o reinstala) y vuelve a esta ventana.");
-  else if (s.modelos_faltantes.length) avisos.push(s.descargando
-      ? `Descargando modelos de IA (${s.modelos_faltantes.map(esc).join(", ")}). Mira el avance en «Aprender». <button class="chico" onclick="accion('/api/salud/cancelar')">Cancelar descarga</button>`
-      : `Faltan modelos de IA: ${s.modelos_faltantes.map(esc).join(", ")}. <button onclick="descargarModelos()">Descargarlos ahora</button>`);
+  if (!s.ollama) avisos.push(`Ollama no está abierto. Ábrelo desde el menú Inicio (o reinstala). <button class="chico" onclick="revisarSalud()">Volver a revisar</button>`);
+  else if (s.modelos_faltantes.length) {
+    const d = s.descarga || {};
+    avisos.push(s.descargando
+      ? `Descargando modelos de IA: ${esc(d.mensaje||"empezando")} (${d.progreso||0} %). <button class="chico" onclick="accion('/api/salud/cancelar')">Cancelar descarga</button><div class="barra"><i style="width:${d.progreso||0}%"></i></div>`
+      : `Faltan modelos de IA: ${s.modelos_faltantes.map(esc).join(", ")}. ${d.error ? `<span class="error">${esc(d.error)}</span>` : d.cancelado ? "Cancelaste la descarga; lo ya bajado se conserva." : ""}
+         <button onclick="descargarModelos()">${d.error || d.cancelado ? "Reintentar la descarga" : "Descargarlos ahora"}</button>`);
+  }
+  if (s.disco_libre_gb != null && s.disco_libre_gb < 8) avisos.push(`Queda poco espacio en el disco (${s.disco_libre_gb} GB). Los videos y modelos ocupan mucho: libera espacio para que nada se corte a la mitad.`);
   const c = s.complementos || {};
   if ((c.faltan||[]).length) {
     const barra = `<div class="barra"><i style="width:${c.progreso||0}%"></i></div>`;
@@ -263,10 +323,10 @@ async function revisarSalud() {
 let tempSalud = null;
 async function accion(url) {
   const r = await fetch(url, {method:"POST"});
-  if (!r.ok) { try { alert((await r.json()).detail); } catch (e) {} }
+  if (!r.ok) avisar(await detalle(r, "No se pudo."));
   revisarSalud();
 }
-async function descargarModelos() { await api("/api/salud/descargar", {method:"POST"}); abrirAprender(); }
+async function descargarModelos() { await accion("/api/salud/descargar"); }
 
 let tempRef = null;
 async function abrirAprender() {
@@ -275,7 +335,8 @@ async function abrirAprender() {
 }
 async function pintarAprender() {
   const d = await api("/api/referencias"), e = d.estado || {};
-  $("#estado-ref").innerHTML = e.error ? `<span class="error">${esc(e.error)}</span>` : esc(e.mensaje || "");
+  $("#estado-ref").innerHTML = e.error ? `<span class="error">Algo falló: ${esc(e.error)}</span> Pulsa «Reanudar» para reintentar desde donde quedó.
+      ${e.detalle ? `<details><summary>Ver el detalle técnico</summary><pre class="detalle">${esc(e.detalle)}</pre></details>` : ""}` : esc(e.mensaje || "");
   $("#progreso-ref").style.width = (e.progreso || 0) + "%";
   $("#btn-detener-ref").classList.toggle("oculto", !e.trabajando);
   const reanudable = (d.a_medias||[]).find(x => x.puede_reanudar && x.video === e.video_id);
@@ -314,13 +375,13 @@ async function pintarAprender() {
 const linea = (t, x) => x ? `<div class="frase">${t}: ${x.mediana} <span style="color:var(--suave)">(${x.min}–${x.max}, ${x.videos} videos)</span></div>` : "";
 async function reanudarReferencia(id) {
   const r = await fetch(`/api/referencias/reanudar/${encodeURIComponent(id)}`, {method:"POST"});
-  if (!r.ok) alert((await r.json()).detail || "No se pudo reanudar");
+  if (!r.ok) avisar(await detalle(r, "No se pudo reanudar"));
   pintarAprender();
 }
 async function pintarCerebro() {
   const c = await api("/api/estudio");
   const ex = c.examen;
-  $("#cerebro-estado").innerHTML = c.error ? `<span class="error">${esc(c.error)}</span>`
+  $("#cerebro-estado").innerHTML = c.error ? `<span class="error">Algo falló: ${esc(c.error)}</span> Pulsa «Volver a estudiar todo» para reintentar; lo ya leído se conserva.`
     : esc(c.mensaje || (c.reglas ? "Estudio terminado" : "Todavía no ha estudiado.")) +
       (c.reglas ? ` · <b>${c.reglas}</b> reglas aprendidas` : "") +
       (c.modelo_propio ? " · modelo propio listo" : "") + (c.al_dia === false && c.reglas && !c.trabajando ? " · <span class='aviso'>hay cosas nuevas por estudiar</span>" : "");
@@ -336,19 +397,17 @@ async function pintarCerebro() {
 async function quitarReferencia(id) {
   if (!confirm("¿Quitar este video de lo aprendido? Se borra su ficha y lo que dejó en la memoria.")) return;
   const r = await fetch(`/api/referencias/${encodeURIComponent(id)}`, {method:"DELETE"});
-  if (!r.ok) alert((await r.json()).detail || "No se pudo quitar");
+  if (!r.ok) avisar(await detalle(r, "No se pudo quitar"));
   pintarAprender();
 }
-async function subirReferencia(archivo) {
+function subirReferencia(archivo) {
   const datos = new FormData(); datos.append("video", archivo);
-  const r = await fetch("/api/referencias", {method:"POST", body:datos});
-  if (!r.ok) alert((await r.json()).detail || "No se pudo empezar");
-  pintarAprender();
+  subirCon("/api/referencias", datos, "#barra-subida-ref", "#btn-cancelar-subida-ref", () => { $("#archivo-ref").value = ""; pintarAprender(); });
 }
 
 async function verInforme(id) {
   const r = await fetch(`/api/referencias/${encodeURIComponent(id)}/informe`);
-  if (!r.ok) { alert("No se encontró el informe."); return; }
+  if (!r.ok) { avisar("No se encontró el informe."); return; }
   const d = await r.json(), f = d.ficha || {}, c = f.comprension || {};
   const pct = x => x == null ? "—" : Math.round(x*100) + " %";
   const kv = o => Object.entries(o||{}).map(([k,v]) => `<span>${esc(k)}: ${typeof v === "number" && v <= 1 ? pct(v) : esc(v)}</span>`).join("");
@@ -378,8 +437,11 @@ async function abrirPersonaje() {
 }
 async function pintarPersonaje() {
   const d = await api("/api/personaje"), e = d.estado || {}, p = d.perfil;
-  $("#estado-pj").innerHTML = e.error ? `<span class="error">${esc(e.error)}</span>` : esc(e.mensaje || "");
+  $("#estado-pj").innerHTML = e.error ? `<span class="error">Algo falló con ${esc(e.archivo||"el clip")}: ${esc(e.error)}</span>
+      ${e.detalle ? `<details><summary>Ver el detalle técnico</summary><pre class="detalle">${esc(e.detalle)}</pre></details>` : ""}` : esc(e.mensaje || "");
   $("#progreso-pj").style.width = (e.progreso || 0) + "%";
+  $("#btn-pausar-pj").classList.toggle("oculto", !e.trabajando);
+  $("#btn-reintentar-pj").classList.toggle("oculto", !e.puede_reintentar);
   const lista = (t, xs) => (xs||[]).length ? `<div class="frase chips"><b>${t}:</b> ${xs.map(x => `<span>${esc(x)}</span>`).join("")}</div>` : "";
   $("#perfil-pj").innerHTML = p ? `
     <div class="frase"><b>Cómo habla:</b> ${esc(p.como_habla)}</div>
@@ -404,16 +466,14 @@ async function pintarPersonaje() {
       <td>${(x.recursos||[]).map(esc).join(", ")}${(x.insultos||[]).length ? "<br><b>" + x.insultos.map(esc).join(", ") + "</b>" : ""}</td>
       <td>${esc(x.por_que_da_risa||"")}</td></tr>`).join("")}</table></details>`).join("") || "<p style='color:var(--suave)'>Ninguno todavía.</p>";
 }
-async function subirClip(archivo) {
+function subirClip(archivo) {
   const datos = new FormData(); datos.append("video", archivo); datos.append("rol", $("#rol-clip").value);
-  const r = await fetch("/api/personaje", {method:"POST", body:datos});
-  if (!r.ok) alert((await r.json()).detail || "No se pudo empezar");
-  $("#archivo-pj").value = ""; pintarPersonaje();
+  subirCon("/api/personaje", datos, "#barra-subida-pj", "#btn-cancelar-subida-pj", () => { $("#archivo-pj").value = ""; pintarPersonaje(); });
 }
 async function quitarClip(id) {
   if (!confirm("¿Quitar este clip? Se borra lo que aprendió de él y se rehace la personalidad.")) return;
   const r = await fetch(`/api/personaje/${encodeURIComponent(id)}`, {method:"DELETE"});
-  if (!r.ok) alert((await r.json()).detail || "No se pudo quitar");
+  if (!r.ok) avisar(await detalle(r, "No se pudo quitar"));
   pintarPersonaje();
 }
 
@@ -432,7 +492,7 @@ async function cargarLista() {
 async function eliminarProyecto(nombre) {
   if (!confirm(`¿Eliminar el proyecto «${nombre}»? Se borra todo lo hecho en él. Lo aprendido por la app no se toca.`)) return;
   const r = await fetch(`/api/proyectos/${encodeURIComponent(nombre)}`, {method:"DELETE"});
-  if (!r.ok) { alert((await r.json()).detail || "No se pudo eliminar"); return; }
+  if (!r.ok) { avisar(await detalle(r, "No se pudo eliminar")); return; }
   if (actual === nombre) { actual = null; clearInterval(temporizador); mostrar("inicio"); }
   cargarLista();
 }
@@ -445,8 +505,9 @@ function subir(archivo) {
   const fin = () => { subida = null; $("#barra-subida").classList.add("oculto"); $("#btn-cancelar-subida").classList.add("oculto");
                       $("#barra-subida i").style.width = "0"; $("#archivo").value = ""; };
   x.upload.onprogress = e => $("#barra-subida i").style.width = (100*e.loaded/e.total)+"%";
-  x.onload = () => { fin(); const r = JSON.parse(x.responseText); abrir(r.nombre); };
-  x.onabort = fin; x.onerror = () => { fin(); alert("No se pudo subir el video."); };
+  x.onload = () => { fin(); let r = {}; try { r = JSON.parse(x.responseText); } catch (e) {}
+    if (x.status >= 400 || !r.nombre) { avisar(r.detail || "No se pudo crear el proyecto."); return; } abrir(r.nombre); };
+  x.onabort = fin; x.onerror = () => { fin(); avisar("No se pudo subir el video: la app no responde."); };
   x.open("POST", "/api/proyectos"); x.send(datos);
 }
 
@@ -460,6 +521,7 @@ function etiquetas(texto) {
 async function abrir(nombre) {
   actual = nombre; lotesPintados = ""; mostrar("proyecto"); $("#titulo").textContent = nombre;
   clearInterval(temporizador); await refrescar(); temporizador = setInterval(refrescar, 2000);
+  $("#exportado").textContent = ""; vigilarExportar();
 }
 
 let lotesPintados = "";
@@ -471,8 +533,11 @@ async function refrescar() {
   $("#mensaje").textContent = e.mensaje || "";
   $("#progreso").style.width = (e.progreso||0) + "%";
   $("#aviso").textContent = [e.aviso, ...(e.avisos_guion||[])].filter(Boolean).join(" · ");
-  $("#error").textContent = e.error ? "Algo falló: " + e.error : "";
-  $("#btn-continuar").classList.toggle("oculto", d.trabajando || !(e.error || e.detenido));
+  $("#error").textContent = e.error ? "Algo falló: " + e.error + " · Pulsa «Reanudar» para reintentar desde donde quedó." : "";
+  $("#detalle-error").classList.toggle("oculto", !(e.error && e.detalle));
+  $("#detalle-error pre").textContent = e.error ? (e.detalle || "") : "";
+  if (e.interrumpido && !e.error) $("#mensaje").textContent = `Se quedó a medias (${e.progreso||0} %): la app se cerró mientras trabajaba. Lo hecho está guardado; pulsa «Reanudar».`;
+  $("#btn-continuar").classList.toggle("oculto", d.trabajando || !(e.error || e.detenido || e.interrumpido));
   $("#btn-detener").classList.toggle("oculto", !d.trabajando);
 
   if (d.pelicula || d.diagnostico) {
@@ -517,11 +582,23 @@ async function marcar(n, ok) {
   const datos = new FormData(); datos.append("ok", ok); datos.append("comentario", $("#c"+n).value);
   await api(`/api/proyectos/${encodeURIComponent(actual)}/lotes/${n}`, {method:"POST", body:datos}); refrescar();
 }
+let tempExp = null;
 async function exportar(formato) {
   const datos = new FormData(); datos.append("formato", formato); datos.append("partes", formato==="tiktok" ? $("#partes").value : 1);
-  $("#exportado").textContent = "Exportando…";
-  const r = await api(`/api/proyectos/${encodeURIComponent(actual)}/exportar`, {method:"POST", body:datos});
-  $("#exportado").textContent = "Listo: " + r.archivos.join(" · ");
+  const r = await fetch(`/api/proyectos/${encodeURIComponent(actual)}/exportar`, {method:"POST", body:datos});
+  if (!r.ok) { avisar(await detalle(r, "No se pudo exportar")); return; }
+  vigilarExportar();
+}
+async function vigilarExportar() {
+  clearTimeout(tempExp); if (!actual) return;
+  const nombre = actual, e = await api(`/api/proyectos/${encodeURIComponent(nombre)}/exportar`);
+  if (nombre !== actual) return;
+  $("#barra-exportar").classList.toggle("oculto", !e.trabajando);
+  $("#barra-exportar i").style.width = (e.progreso||0) + "%";
+  $("#btn-cancelar-exportar").classList.toggle("oculto", !e.trabajando);
+  $("#exportado").innerHTML = e.error ? `<span class="error">${esc(e.error)}</span> Pulsa otra vez «Exportar» para reintentar.`
+    : e.trabajando ? `${esc(e.mensaje||"Exportando…")} (${e.progreso||0} %)` : (e.archivos ? "Listo: " + e.archivos.map(esc).join(" · ") : esc(e.mensaje||""));
+  if (e.trabajando) tempExp = setTimeout(vigilarExportar, 1500);
 }
 
 $("#soltar").onclick = () => $("#archivo").click();
@@ -536,7 +613,11 @@ $("#archivo-ref").onchange = e => e.target.files[0] && subirReferencia(e.target.
 ["dragover","dragenter"].forEach(ev => $("#soltar-ref").addEventListener(ev, e => { e.preventDefault(); $("#soltar-ref").classList.add("encima"); }));
 ["dragleave","drop"].forEach(ev => $("#soltar-ref").addEventListener(ev, e => { e.preventDefault(); $("#soltar-ref").classList.remove("encima"); }));
 $("#soltar-ref").addEventListener("drop", e => e.dataTransfer.files[0] && subirReferencia(e.dataTransfer.files[0]));
-$("#btn-continuar").onclick = () => api(`/api/proyectos/${encodeURIComponent(actual)}/continuar`, {method:"POST"});
+$("#btn-continuar").onclick = () => api(`/api/proyectos/${encodeURIComponent(actual)}/continuar`, {method:"POST"}).then(refrescar);
+$("#btn-cancelar-exportar").onclick = () => api(`/api/proyectos/${encodeURIComponent(actual)}/exportar/cancelar`, {method:"POST"}).then(vigilarExportar);
+$("#btn-pausar-pj").onclick = () => api("/api/personaje/pausar", {method:"POST"}).then(pintarPersonaje);
+$("#btn-reintentar-pj").onclick = async () => { const r = await fetch("/api/personaje/reintentar", {method:"POST"});
+  if (!r.ok) avisar(await detalle(r, "No se pudo reanudar")); pintarPersonaje(); };
 $("#btn-detener").onclick = () => api(`/api/proyectos/${encodeURIComponent(actual)}/detener`, {method:"POST"}).then(refrescar);
 $("#btn-eliminar").onclick = () => eliminarProyecto(actual);
 $("#btn-volver").onclick = () => $("#btn-inicio").click();
@@ -546,14 +627,15 @@ $("#btn-pausar-cerebro").onclick = () => api("/api/estudio/pausar", {method:"POS
 $("#btn-reanudar-cerebro").onclick = () => api("/api/estudio/reanudar", {method:"POST"}).then(pintarCerebro);
 $("#btn-estudiar").onclick = async () => {
   const r = await fetch("/api/estudio", {method:"POST"});
-  if (!r.ok) alert((await r.json()).detail || "No se pudo empezar"); pintarCerebro();
+  if (!r.ok) avisar(await detalle(r, "No se pudo empezar")); pintarCerebro();
 };
 $("#btn-preguntar").onclick = async () => {
   const q = $("#pregunta").value.trim(); if (!q) return;
   $("#respuesta").textContent = "Pensando…";
   const datos = new FormData(); datos.append("pregunta", q);
-  const r = await fetch("/api/preguntar", {method:"POST", body:datos}), j = await r.json();
-  $("#respuesta").textContent = r.ok ? j.respuesta : (j.detail || "No pudo responder");
+  const r = await fetch("/api/preguntar", {method:"POST", body:datos});
+  let j = {}; try { j = await r.json(); } catch (e) {}
+  $("#respuesta").textContent = r.ok ? j.respuesta : (j.detail || "No pudo responder; vuelve a intentarlo.");
 };
 $("#btn-personaje").onclick = abrirPersonaje;
 $("#soltar-pj").onclick = () => $("#archivo-pj").click();
@@ -561,7 +643,8 @@ $("#archivo-pj").onchange = e => e.target.files[0] && subirClip(e.target.files[0
 ["dragover","dragenter"].forEach(ev => $("#soltar-pj").addEventListener(ev, e => { e.preventDefault(); $("#soltar-pj").classList.add("encima"); }));
 ["dragleave","drop"].forEach(ev => $("#soltar-pj").addEventListener(ev, e => { e.preventDefault(); $("#soltar-pj").classList.remove("encima"); }));
 $("#soltar-pj").addEventListener("drop", e => e.dataTransfer.files[0] && subirClip(e.dataTransfer.files[0]));
-$("#btn-rehacer").onclick = () => api(`/api/proyectos/${encodeURIComponent(actual)}/rehacer`, {method:"POST"});
+$("#btn-rehacer").onclick = async () => { const r = await fetch(`/api/proyectos/${encodeURIComponent(actual)}/rehacer`, {method:"POST"});
+  if (!r.ok) avisar(await detalle(r, "No se pudo rehacer")); refrescar(); };
 $("#btn-yt").onclick = () => exportar("youtube");
 $("#btn-tt").onclick = () => exportar("tiktok");
 $("#btn-ajustes").onclick = async () => {
@@ -586,24 +669,67 @@ async function revisarActualizacion() {
          <button class="principal" id="btn-actualizar">Actualizar ahora</button> <span id="estado-act"></span>`
       : `Hay una versión nueva (${esc(a.remota)}) que trae piezas nuevas y necesita el instalador completo. Tus proyectos y lo aprendido se conservan.
          <a href="${esc(a.pagina)}" target="_blank" style="color:var(--amarillo)">Descargar el instalador</a>`;
-    if (a.rapida) $("#btn-actualizar").onclick = actualizarAhora;
+    if (a.rapida) $("#btn-actualizar").onclick = () => actualizarAhora(false);
   } catch (e) {}
 }
-async function actualizarAhora() {
-  const r = await fetch("/api/actualizacion", {method:"POST"});
-  if (!r.ok) { alert((await r.json()).detail); return; }
+async function actualizarAhora(pausar) {
+  const datos = new FormData(); if (pausar) datos.append("pausar", "true");
+  const r = await fetch("/api/actualizacion", {method:"POST", body:datos});
+  if (!r.ok) {
+    const m = await detalle(r, "No se pudo actualizar");
+    if (m === "ocupado") {
+      if (confirm("Hay trabajos en marcha. ¿Los pauso, actualizo y al volver a abrirse siguen solos desde donde quedaron?")) actualizarAhora(true);
+    } else avisar(m);
+    return;
+  }
   $("#btn-actualizar").disabled = true;
+  $("#estado-act").innerHTML = 'Empezando… <button class="chico" id="btn-cancelar-act">Cancelar</button>';
+  $("#btn-cancelar-act").onclick = () => fetch("/api/actualizacion/cancelar", {method:"POST"});
   const vigilar = setInterval(async () => {
     try {
       const e = await api("/api/actualizacion/estado");
-      $("#estado-act").textContent = e.error || e.mensaje || "";
-      if (e.error) clearInterval(vigilar);
+      const cancelable = !e.error && !e.cancelado && (e.progreso||0) < 10;
+      $("#estado-act").innerHTML = esc(e.error || e.mensaje || "") +
+        (cancelable ? ' <button class="chico" id="btn-cancelar-act">Cancelar</button>' : "") +
+        (e.error || e.cancelado ? ' <button class="chico" id="btn-reintentar-act">Reintentar</button>' : "");
+      if ($("#btn-cancelar-act")) $("#btn-cancelar-act").onclick = () => fetch("/api/actualizacion/cancelar", {method:"POST"});
+      if ($("#btn-reintentar-act")) $("#btn-reintentar-act").onclick = () => actualizarAhora(true);
+      if (e.error || e.cancelado) { clearInterval(vigilar); $("#btn-actualizar").disabled = false; }
     } catch (err) {  // el servidor se está reiniciando: esperar y recargar
       clearInterval(vigilar); $("#estado-act").textContent = "Reiniciando…";
       const volver = setInterval(() => fetch("/api/version").then(() => { clearInterval(volver); location.reload(); }).catch(() => {}), 1500);
     }
   }, 1500);
 }
+
+// ---------- ayuda ----------
+async function pintarAyuda() {
+  const [t, s] = await Promise.all([api("/api/trabajos"), api("/api/salud")]);
+  const lista = [];
+  if (t.referencia) lista.push(`estudiando el video «${esc(t.referencia)}»`);
+  if (t.estudio) lista.push("el cerebro está estudiando");
+  if (t.personaje) lista.push("estudiando un clip del personaje");
+  (t.proyectos||[]).forEach(n => lista.push(`proyecto «${esc(n)}»`));
+  (t.exportando||[]).forEach(n => lista.push(`exportando «${esc(n)}»`));
+  if (t.descarga) lista.push("descargando modelos");
+  $("#ayuda-estado").innerHTML = `<b>Trabajando ahora:</b> ${lista.length ? lista.join(" · ") : "nada"}<br>
+    <b>Espacio libre en el disco:</b> ${s.disco_libre_gb ?? "—"} GB · <b>Ollama:</b> ${s.ollama ? "abierto" : "cerrado"} · <b>FFmpeg:</b> ${s.ffmpeg ? "listo" : "falta"}`;
+  $("#btn-pausar-todo").disabled = !lista.length;
+}
+$("#btn-ayuda").onclick = async () => { $("#ayuda-msg").textContent = ""; await pintarAyuda(); $("#dlg-ayuda").showModal(); };
+$("#btn-pausar-todo").onclick = async () => {
+  await fetch("/api/pausar_todo", {method:"POST"});
+  $("#ayuda-msg").textContent = "Pausando: cada trabajo termina el paso que está haciendo y se guarda. Luego pulsa «Reanudar» en cada uno.";
+  setTimeout(pintarAyuda, 1500);
+};
+$("#btn-revisar-todo").onclick = async () => { await revisarSalud(); await pintarAyuda(); $("#ayuda-msg").textContent = "Revisado."; };
+$("#btn-abrir-carpeta").onclick = async () => { const r = await fetch("/api/abrir_carpeta", {method:"POST"});
+  $("#ayuda-msg").textContent = r.ok ? "Se abrió en el Explorador." : await detalle(r, "No se pudo abrir"); };
+$("#btn-copiar-informe").onclick = async () => {
+  const d = await api("/api/diagnostico");
+  try { await navigator.clipboard.writeText(d.texto); $("#ayuda-msg").textContent = "Informe copiado. Pégalo en el chat con Ctrl+V."; }
+  catch (e) { const w = window.open("", "_blank"); w.document.body.innerText = d.texto; $("#ayuda-msg").textContent = "Se abrió el informe en otra pestaña: cópialo de ahí."; }
+};
 cargarLista(); revisarSalud(); revisarActualizacion();
 </script>
 </body>

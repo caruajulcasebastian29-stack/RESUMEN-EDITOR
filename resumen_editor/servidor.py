@@ -13,10 +13,22 @@ import webbrowser
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse
 
+from fastapi import Request
+from fastapi.responses import JSONResponse
+
 from . import proyecto as P
 from .config import RAIZ
+from .turno import TURNO as _turno, turno
 
 app = FastAPI(title="Resumen Editor")
+
+
+@app.exception_handler(Exception)
+async def _cualquier_error(request: Request, exc: Exception):
+    """Si algo se rompe, la ventana recibe un mensaje claro y el detalle queda en registro.txt."""
+    import traceback
+    print(f"[error] {request.method} {request.url.path}: {exc}\n{traceback.format_exc()}", flush=True)
+    return JSONResponse(status_code=500, content={"detail": f"Algo falló: {exc}"})
 INTERFAZ = RAIZ / "interfaz" / "index.html"
 _abiertos: dict[str, P.Proyecto] = {}
 
@@ -115,7 +127,9 @@ def rehacer(nombre: str):
 
     def trabajo():
         try:
-            p.rehacer_marcados()
+            with turno(revisar=p.revisar_parada,
+                       esperando=lambda: p.guardar_estado(mensaje="Esperando su turno: la IA está ocupada con otra tarea.")):
+                p.rehacer_marcados()
         except P.Cancelado:
             p.guardar_estado(mensaje="Detenido.", detenido=True)
         except Exception as e:
@@ -125,10 +139,50 @@ def rehacer(nombre: str):
     return {"ok": True}
 
 
+_exportes: dict[str, dict] = {}
+
+
 @app.post("/api/proyectos/{nombre}/exportar")
 def exportar(nombre: str, formato: str = Form("youtube"), partes: int = Form(1)):
-    salidas = _p(nombre).exportar(formato, partes)
-    return {"archivos": [str(s) for s in salidas]}
+    p = _p(nombre)
+    ex = _exportes.get(nombre)
+    if ex and ex["hilo"].is_alive():
+        raise HTTPException(409, "Ya está exportando; espera o cancélalo.")
+    parar = threading.Event()
+    ex = {"parar": parar, "estado": {"mensaje": "Empezando a exportar…", "progreso": 0, "formato": formato,
+                                      "partes": max(1, min(6, partes))}}
+
+    def aviso(m, pr):
+        ex["estado"].update(mensaje=m, progreso=round(pr))
+
+    def trabajo():
+        try:
+            salidas = p.exportar(formato, ex["estado"]["partes"], aviso=aviso, parar=parar)
+            ex["estado"].update(mensaje="Listo", progreso=100, archivos=[str(x) for x in salidas], error=None)
+        except P.Cancelado:
+            ex["estado"].update(mensaje="Exportación cancelada.", progreso=0, cancelado=True)
+        except Exception as e:
+            ex["estado"].update(error=f"No se pudo exportar: {e}", progreso=0)
+    ex["hilo"] = threading.Thread(target=trabajo, daemon=True)
+    _exportes[nombre] = ex
+    ex["hilo"].start()
+    return {"ok": True}
+
+
+@app.get("/api/proyectos/{nombre}/exportar")
+def ver_exportar(nombre: str):
+    ex = _exportes.get(nombre)
+    if not ex:
+        return {}
+    return dict(ex["estado"], trabajando=ex["hilo"].is_alive())
+
+
+@app.post("/api/proyectos/{nombre}/exportar/cancelar")
+def cancelar_exportar(nombre: str):
+    ex = _exportes.get(nombre)
+    if ex:
+        ex["parar"].set()
+    return {"ok": True}
 
 
 @app.get("/api/proyectos/{nombre}/archivo/{ruta:path}")
@@ -169,9 +223,14 @@ def salud():
         hay = set(ia.instalados())
         faltan = [m for k, m in ia.MODELOS.items() if k != "experto" and m not in hay and m + ":latest" not in hay]
     from . import complementos
+    try:
+        libre = round(shutil.disk_usage(P.DATOS).free / 1e9, 1)
+    except Exception:
+        libre = None
     return {"ollama": ok_ollama, "modelos_faltantes": faltan, "ffmpeg": shutil.which("ffmpeg") is not None,
-            "complementos": complementos.estado(),
-            "descargando": _descarga["hilo"] is not None and _descarga["hilo"].is_alive()}
+            "complementos": complementos.estado(), "disco_libre_gb": libre,
+            "descargando": _descarga["hilo"] is not None and _descarga["hilo"].is_alive(),
+            "descarga": _descarga["estado"]}
 
 
 @app.post("/api/complementos/instalar")
@@ -189,7 +248,7 @@ def cancelar_complementos():
     return {"ok": True}
 
 
-_descarga = {"hilo": None, "parar": threading.Event()}
+_descarga = {"hilo": None, "parar": threading.Event(), "estado": {}}
 
 
 @app.post("/api/salud/descargar")
@@ -202,7 +261,7 @@ def descargar_modelos():
     def aviso(msg, p):
         if _descarga["parar"].is_set():
             raise P.Cancelado()
-        _estado_ref(mensaje=msg, progreso=round(p), error=None)
+        _descarga["estado"] = {"mensaje": msg, "progreso": round(p), "error": None}
 
     def trabajo():
         try:
@@ -214,12 +273,12 @@ def descargar_modelos():
                 except P.Cancelado:
                     raise
                 except Exception as e:
-                    _estado_ref(error=f"No se pudo descargar {m}: {e}. Pulsa «Descargarlos ahora» para reintentar.")
+                    _descarga["estado"] = {"error": f"No se pudo descargar {m}: {e}", "progreso": 0}
                     return
-            _estado_ref(mensaje="Modelos listos", progreso=100)
+            _descarga["estado"] = {"mensaje": "Modelos listos", "progreso": 100, "error": None}
         except P.Cancelado:
-            _estado_ref(mensaje="Descarga cancelada. Lo ya bajado se conserva; puedes reanudarla cuando quieras.",
-                        progreso=0)
+            _descarga["estado"] = {"mensaje": "Descarga cancelada. Lo ya bajado se conserva.", "progreso": 0,
+                                   "cancelado": True}
     _descarga["hilo"] = threading.Thread(target=trabajo, daemon=True)
     _descarga["hilo"].start()
     return {"ok": True}
@@ -264,8 +323,7 @@ def referencias():
 
 
 _ref = {"hilo": None, "parar": threading.Event()}
-# la tarjeta de 4 GB solo aguanta un trabajo de IA a la vez: estudiar videos, el personaje y el repaso se turnan
-_turno = threading.Lock()
+# la tarjeta de 4 GB solo aguanta un trabajo de IA a la vez: el turno se comparte (ver turno.py)
 
 
 def _video_de(video_id: str):
@@ -289,9 +347,9 @@ def _empezar_estudio(destino) -> None:
 
     def trabajo():
         try:
-            _estado_ref(video=destino.name, video_id=aprender.ident(destino), error=None,
-                        mensaje="Esperando su turno (la IA está ocupada con otra tarea)…", progreso=1, pausado=False)
-            with _turno:
+            _estado_ref(video=destino.name, video_id=aprender.ident(destino), error=None, detalle=None,
+                        mensaje="Empezando", progreso=1, pausado=False)
+            with turno(revisar=lambda: aviso("Esperando su turno (la IA está ocupada con otra tarea)…", 1)):
                 _estado_ref(mensaje="Empezando")
                 aprender.aprender(destino, aviso=aviso)
             _estado_ref(mensaje=f"Aprendido: {destino.name}. Ahora repasa lo nuevo.", progreso=100)
@@ -405,7 +463,7 @@ def _repasar(forzar: bool = False) -> None:
 
     def trabajo():
         try:
-            with _turno:
+            with turno(revisar=lambda: aviso("", 0)):
                 estudio.estudiar(aviso=aviso, forzar=forzar)
         except P.Cancelado:
             estudio._estado(trabajando=False, mensaje="Estudio en pausa. Lo leído está guardado; «Reanudar» sigue.",
@@ -464,7 +522,26 @@ def preguntar(pregunta: str = Form(...)):
 
 
 # ---------- el personaje: estudia los clips de cómo debe hablar el mapache ----------
-_pj = {"hilo": None, "estado": {}}
+_pj = {"hilo": None, "parar": threading.Event(), "perfil_hilo": None}
+
+
+def _estado_pj(**campos) -> dict:
+    """El estado del personaje se guarda en disco: si la app se cierra, se puede reintentar al volver."""
+    from .cerebro import personaje
+    ruta = personaje.CARPETA / "_estado.json"
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        e = json.loads(ruta.read_text(encoding="utf-8")) if ruta.exists() else {}
+    except Exception:
+        e = {}
+    if campos:
+        e.update(campos)
+        ruta.write_text(json.dumps(e, ensure_ascii=False), encoding="utf-8")
+    return e
+
+
+def _pj_trabajando() -> bool:
+    return any(h is not None and h.is_alive() for h in (_pj["hilo"], _pj["perfil_hilo"]))
 
 
 @app.get("/api/personaje")
@@ -477,51 +554,108 @@ def ver_personaje():
                       "lineas": [{k: x.get(k) for k in ("inicio", "hablante", "texto", "registro", "recursos",
                                                          "insultos", "por_que_da_risa", "tono_hz", "sobresale_db",
                                                          "palabras_s", "entonacion")} for x in d["lineas"]]})
-    return {"perfil": personaje.perfil(), "clips": clips,
-            "estado": dict(_pj["estado"], trabajando=_pj["hilo"] is not None and _pj["hilo"].is_alive())}
+    e = dict(_estado_pj(), trabajando=_pj_trabajando())
+    archivo = e.get("archivo")
+    e["puede_reintentar"] = (not e["trabajando"] and bool(archivo) and (e.get("error") or e.get("pausado")
+                             or (0 < (e.get("progreso") or 0) < 100))
+                             and (personaje_videos() / archivo).exists())
+    return {"perfil": personaje.perfil(), "clips": clips, "estado": e}
+
+
+def personaje_videos() -> Path:
+    from .cerebro import aprender
+    return aprender.DATOS / "personaje_videos"
+
+
+def _empezar_personaje(destino: Path, rol: str) -> None:
+    from .cerebro import personaje
+    _pj["parar"].clear()
+
+    def aviso(m, p):
+        if _pj["parar"].is_set():
+            raise P.Cancelado()
+        _estado_pj(mensaje=m, progreso=round(p))
+
+    def trabajo():
+        try:
+            _estado_pj(archivo=destino.name, rol=rol, error=None, detalle=None, pausado=False,
+                       mensaje="Empezando", progreso=1)
+            with turno(revisar=lambda: aviso("Esperando su turno (la IA está ocupada con otra tarea)…", 1)):
+                personaje.estudiar_clip(destino, rol, aviso)
+                personaje.armar_perfil(aviso)
+            _estado_pj(mensaje=f"Personaje actualizado con {destino.name}. Ahora repasa lo nuevo.", progreso=100)
+            _repasar()
+        except P.Cancelado:
+            _estado_pj(mensaje=f"En pausa: {destino.name}. Pulsa «Reanudar» para seguir.", pausado=True)
+        except Exception as e:
+            import traceback
+            _estado_pj(error=str(e), detalle=traceback.format_exc()[-1500:])
+    _pj["hilo"] = threading.Thread(target=trabajo, daemon=True)
+    _pj["hilo"].start()
 
 
 @app.post("/api/personaje")
 async def nuevo_clip_personaje(video: UploadFile = File(...), rol: str = Form("todo")):
-    from .cerebro import aprender, personaje
-    if _pj["hilo"] is not None and _pj["hilo"].is_alive():
-        raise HTTPException(409, "Ya está estudiando un clip del personaje; espera a que termine.")
+    if _pj_trabajando():
+        raise HTTPException(409, "Ya está estudiando un clip del personaje; espera o pausa ese primero.")
     if rol not in ("calma", "rabia", "todo"):
         rol = "todo"
-    destino = aprender.DATOS / "personaje_videos" / Path(video.filename).name
+    destino = personaje_videos() / Path(video.filename).name
     destino.parent.mkdir(parents=True, exist_ok=True)
     with destino.open("wb") as f:
         shutil.copyfileobj(video.file, f)
+    _empezar_personaje(destino, rol)
+    return {"ok": True}
 
-    def aviso(m, p):
-        _pj["estado"] = {"mensaje": m, "progreso": round(p), "archivo": destino.name}
+
+@app.post("/api/personaje/pausar")
+def pausar_personaje():
+    if _pj["hilo"] is not None and _pj["hilo"].is_alive():
+        _pj["parar"].set()
+        _estado_pj(mensaje="Pausando… (termina el paso que está haciendo y se guarda)")
+    return {"ok": True}
+
+
+@app.post("/api/personaje/reintentar")
+def reintentar_personaje():
+    if _pj_trabajando():
+        raise HTTPException(409, "Ya está trabajando.")
+    e = _estado_pj()
+    destino = personaje_videos() / (e.get("archivo") or "")
+    if not e.get("archivo") or not destino.exists():
+        raise HTTPException(404, "No encontré el clip; vuelve a soltarlo en la caja.")
+    _empezar_personaje(destino, e.get("rol") or "todo")
+    return {"ok": True}
+
+
+def _rehacer_perfil() -> None:
+    """Rehace la personalidad en segundo plano (espera su turno sin bloquear la ventana)."""
+    from .cerebro import personaje
 
     def trabajo():
         try:
-            aviso("Esperando su turno (la IA está ocupada con otra tarea)…", 1)
-            with _turno:
-                personaje.estudiar_clip(destino, rol, aviso)
-                personaje.armar_perfil(aviso)
-            aviso(f"Personaje actualizado con {destino.name}. Ahora repasa lo nuevo.", 100)
+            if any(personaje.CARPETA.glob("*/lineas.json")):
+                _estado_pj(mensaje="Rehaciendo la personalidad sin ese clip…", progreso=90, error=None)
+                with turno():
+                    personaje.armar_perfil()
+                _estado_pj(mensaje="Personalidad actualizada.", progreso=100)
+            else:
+                personaje.PERFIL.unlink(missing_ok=True)
+                _estado_pj(mensaje="", progreso=0, archivo=None, error=None)
             _repasar()
         except Exception as e:
-            _pj["estado"] = {"error": str(e), "archivo": destino.name}
-    _pj["hilo"] = threading.Thread(target=trabajo, daemon=True)
-    _pj["hilo"].start()
-    return {"ok": True}
+            _estado_pj(error=f"No se pudo rehacer la personalidad: {e}")
+    _pj["perfil_hilo"] = threading.Thread(target=trabajo, daemon=True)
+    _pj["perfil_hilo"].start()
 
 
 @app.delete("/api/personaje/{video_id}")
 def quitar_clip_personaje(video_id: str):
     from .cerebro import personaje
-    if _pj["hilo"] is not None and _pj["hilo"].is_alive():
-        raise HTTPException(409, "Está estudiando un clip; espera a que termine.")
+    if _pj_trabajando():
+        raise HTTPException(409, "Está estudiando un clip; páusalo o espera a que termine.")
     personaje.quitar(video_id)
-    if any(personaje.CARPETA.glob("*/lineas.json")):
-        with _turno:
-            personaje.armar_perfil()
-    else:
-        personaje.PERFIL.unlink(missing_ok=True)
+    _rehacer_perfil()
     return {"ok": True}
 
 
@@ -533,7 +667,8 @@ def _al_arrancar() -> None:
         if ia.disponible():
             break
         time.sleep(5)
-    else:
+    _reanudar_tras_actualizar()
+    if not ia.disponible():
         return
     try:
         hay = set(ia.instalados())
@@ -552,16 +687,183 @@ def ver_actualizacion():
     return actualizar.buscar() | {"estado": actualizar.estado}
 
 
+REANUDAR = P.DATOS / "reanudar_al_abrir.json"
+
+
+def _trabajos() -> dict:
+    """Lo que está trabajando ahora mismo."""
+    return {"referencia": _estado_ref().get("video_id") if _ref["hilo"] is not None and _ref["hilo"].is_alive() else None,
+            "estudio": _est["hilo"] is not None and _est["hilo"].is_alive(),
+            "personaje": _pj["hilo"] is not None and _pj["hilo"].is_alive(),
+            "proyectos": [n for n, p in _abiertos.items() if p.trabajando],
+            "exportando": [n for n, x in _exportes.items() if x["hilo"].is_alive()],
+            "descarga": _descarga["hilo"] is not None and _descarga["hilo"].is_alive()}
+
+
+def _hay_trabajo(t: dict) -> bool:
+    return any(bool(v) for v in t.values())
+
+
+def _pausar_todo() -> dict:
+    t = _trabajos()
+    if t["referencia"]:
+        _ref["parar"].set()
+    if t["estudio"]:
+        _est["parar"].set()
+    if t["personaje"]:
+        _pj["parar"].set()
+    for n in t["proyectos"]:
+        _abiertos[n].detener()
+    for n in t["exportando"]:
+        _exportes[n]["parar"].set()
+    if t["descarga"]:
+        _descarga["parar"].set()
+    return t
+
+
+def _reanudar_tras_actualizar() -> None:
+    """Si la app se cerró para actualizarse, retoma lo que estaba haciendo."""
+    if not REANUDAR.exists():
+        return
+    try:
+        t = json.loads(REANUDAR.read_text(encoding="utf-8"))
+    except Exception:
+        t = {}
+    REANUDAR.unlink(missing_ok=True)
+    try:
+        for n in t.get("proyectos") or []:
+            if (P.PROYECTOS / n).is_dir():
+                pr = _p(n)
+                pr.guardar_estado(error=None, detenido=False)
+                pr.correr_todo()
+        if t.get("referencia"):
+            v = _video_de(t["referencia"])
+            if v is not None:
+                _empezar_estudio(v)
+        if t.get("personaje"):
+            e = _estado_pj()
+            destino = personaje_videos() / (e.get("archivo") or "")
+            if e.get("archivo") and destino.exists():
+                _empezar_personaje(destino, e.get("rol") or "todo")
+        if t.get("estudio"):
+            from .cerebro import estudio
+            estudio._estado(pausado=False)
+            _repasar(forzar=True)
+        if t.get("descarga"):
+            descargar_modelos()
+    except Exception as e:
+        print(f"[error] al reanudar tras actualizar: {e}", flush=True)
+
+
+_act = {"hilo": None, "cancelar": threading.Event()}
+
+
 @app.post("/api/actualizacion")
-def hacer_actualizacion():
+def hacer_actualizacion(pausar: bool = Form(False)):
+    """Actualiza. Si hay trabajos en marcha y `pausar` es verdadero, los pausa, actualiza y al reabrir los retoma."""
     from . import actualizar
+    if _act["hilo"] is not None and _act["hilo"].is_alive():
+        raise HTTPException(409, "Ya se está actualizando.")
     info = actualizar.buscar()
+    if info.get("error"):
+        raise HTTPException(409, f"No se pudo revisar si hay versión nueva: {info['error']}")
     if not info.get("hay") or not info.get("rapida") or not info.get("app_zip"):
         raise HTTPException(409, "Esta versión necesita el instalador completo.")
-    ocupado = [h for h in (_ref["hilo"], _est["hilo"], _pj["hilo"]) if h is not None and h.is_alive()]
-    if any(p.trabajando for p in _abiertos.values()) or ocupado:
-        raise HTTPException(409, "Espera a que termine (o detén) lo que está trabajando antes de actualizar.")
-    actualizar.aplicar(info["app_zip"])
+    t = _trabajos()
+    if _hay_trabajo(t) and not pausar:
+        raise HTTPException(409, "ocupado")
+    _act["cancelar"].clear()
+    actualizar.estado.update(mensaje="Preparando…", progreso=1, error=None, listo=False, cancelado=False)
+
+    def trabajo():
+        import time
+        if _hay_trabajo(t):
+            REANUDAR.write_text(json.dumps(t, ensure_ascii=False), encoding="utf-8")
+            _pausar_todo()
+            inicio = time.time()
+            while _hay_trabajo(_trabajos()):
+                if _act["cancelar"].is_set():
+                    REANUDAR.unlink(missing_ok=True)
+                    actualizar.estado.update(mensaje="Actualización cancelada. Lo pausado sigue en pausa: "
+                                                     "pulsa «Reanudar» donde quieras.", progreso=0, cancelado=True)
+                    return
+                espera = int(time.time() - inicio)
+                actualizar.estado.update(mensaje=f"Pausando lo que estaba trabajando (termina el paso en curso y se "
+                                                 f"guarda)… {espera} s", progreso=5)
+                time.sleep(1)
+        if _act["cancelar"].is_set():
+            REANUDAR.unlink(missing_ok=True)
+            actualizar.estado.update(mensaje="Actualización cancelada.", progreso=0, cancelado=True)
+            return
+        actualizar.aplicar(info["app_zip"], esperar=True)
+        if actualizar.estado.get("error"):
+            REANUDAR.unlink(missing_ok=True)  # no se actualizó: lo pausado queda para reanudar a mano
+    _act["hilo"] = threading.Thread(target=trabajo, daemon=True)
+    _act["hilo"].start()
+    return {"ok": True, "pausando": _hay_trabajo(t)}
+
+
+@app.post("/api/actualizacion/cancelar")
+def cancelar_actualizacion():
+    _act["cancelar"].set()
+    return {"ok": True}
+
+
+@app.post("/api/pausar_todo")
+def pausar_todo():
+    return {"pausando": _pausar_todo()}
+
+
+@app.get("/api/trabajos")
+def ver_trabajos():
+    return _trabajos()
+
+
+# ---------- ayuda: diagnóstico para encontrar fallas ----------
+@app.get("/api/diagnostico")
+def diagnostico():
+    """Un informe en texto con todo lo que sirve para encontrar una falla. Se copia y se pega en el chat."""
+    import platform
+    from . import actualizar, complementos
+    partes = [f"Resumen Editor {actualizar.version_local()} · {platform.platform()} · Python {platform.python_version()}"]
+    try:
+        partes.append("Salud: " + json.dumps(salud(), ensure_ascii=False))
+    except Exception as e:
+        partes.append(f"Salud: no se pudo leer ({e})")
+    partes.append("Trabajando: " + json.dumps(_trabajos(), ensure_ascii=False))
+    try:
+        partes.append("Videos de referencia: " + json.dumps(_estado_ref(), ensure_ascii=False)[:2500])
+    except Exception:
+        pass
+    try:
+        from .cerebro import estudio
+        e = {k: v for k, v in estudio.estado().items() if k != "examen"}
+        partes.append("Estudio: " + json.dumps(e, ensure_ascii=False)[:1500])
+    except Exception:
+        pass
+    partes.append("Personaje: " + json.dumps(_estado_pj(), ensure_ascii=False)[:2500])
+    for pr in P.listar():
+        if pr.get("error"):
+            partes.append(f"Proyecto {pr['nombre']}: {pr.get('error')}\n{(pr.get('detalle') or '')[-1200:]}")
+    for n, x in _exportes.items():
+        if x["estado"].get("error"):
+            partes.append(f"Exportar {n}: {x['estado']['error']}")
+    partes.append("Actualización: " + json.dumps(actualizar.estado, ensure_ascii=False))
+    for nombre in ("registro.txt", "complementos_pip.log"):
+        ruta = P.DATOS / nombre
+        if ruta.exists():
+            lineas = ruta.read_text(encoding="utf-8", errors="replace").splitlines()[-60:]
+            partes.append(f"--- últimas líneas de {nombre} ---\n" + "\n".join(lineas))
+    return {"texto": "\n\n".join(partes)}
+
+
+@app.post("/api/abrir_carpeta")
+def abrir_carpeta():
+    """Abre en el Explorador la carpeta donde la app guarda todo."""
+    import os
+    if os.name != "nt":
+        raise HTTPException(409, "Solo funciona en Windows.")
+    os.startfile(str(P.DATOS))  # noqa: S606
     return {"ok": True}
 
 

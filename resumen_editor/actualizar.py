@@ -83,8 +83,9 @@ def _reiniciar() -> None:
     os._exit(0)
 
 
-def aplicar(url_zip: str) -> None:
-    """Baja app.zip, reemplaza el código de la app y la reinicia. Corre en segundo plano."""
+def aplicar(url_zip: str, esperar: bool = False) -> None:
+    """Baja app.zip, reemplaza el código de la app y la reinicia. Corre en segundo plano
+    (o en este mismo hilo si `esperar` es verdadero)."""
     def trabajo():
         try:
             carpeta = DATOS / "actualizacion"
@@ -92,7 +93,17 @@ def aplicar(url_zip: str) -> None:
             carpeta.mkdir(parents=True)
             estado.update(mensaje="Descargando la actualización…", progreso=10, error=None, listo=False)
             zip_ruta = carpeta / "app.zip"
-            zip_ruta.write_bytes(_get(url_zip, timeout=300))
+            ultimo = None
+            for intento in range(3):  # internet inestable: lo intenta tres veces antes de rendirse
+                try:
+                    zip_ruta.write_bytes(_get(url_zip, timeout=300))
+                    break
+                except Exception as e:
+                    ultimo = e
+                    estado.update(mensaje=f"La descarga falló; reintentando ({intento + 2} de 3)…")
+                    time.sleep(5)
+            else:
+                raise RuntimeError(f"no se pudo descargar ({ultimo}). Revisa tu internet y pulsa «Reintentar».")
             estado.update(mensaje="Revisando el paquete…", progreso=50)
             nuevo = carpeta / "nuevo"
             with zipfile.ZipFile(zip_ruta) as z:
@@ -105,14 +116,23 @@ def aplicar(url_zip: str) -> None:
                 if (RAIZ / c).exists():
                     shutil.copytree(RAIZ / c, respaldo / c, dirs_exist_ok=True)
             estado.update(mensaje="Instalando…", progreso=70)
-            for c in CARPETAS:
-                if (nuevo / c).exists():
-                    shutil.copytree(nuevo / c, RAIZ / c, dirs_exist_ok=True)
-            for f in ("version.txt", "requisitos.txt"):
-                if (nuevo / f).exists():
-                    shutil.copy2(nuevo / f, RAIZ / f)
+            try:
+                for c in CARPETAS:
+                    if (nuevo / c).exists():
+                        shutil.copytree(nuevo / c, RAIZ / c, dirs_exist_ok=True)
+                for f in ("version.txt", "requisitos.txt"):
+                    if (nuevo / f).exists():
+                        shutil.copy2(nuevo / f, RAIZ / f)
+            except Exception as e:  # se cortó a la mitad: se devuelve el código de antes para que la app siga abriendo
+                for c in CARPETAS:
+                    if (respaldo / c).exists():
+                        shutil.copytree(respaldo / c, RAIZ / c, dirs_exist_ok=True)
+                raise RuntimeError(f"se cortó al copiar los archivos ({e}); se dejó la versión anterior") from e
             estado.update(mensaje="Listo. La app se reinicia en unos segundos…", progreso=100, listo=True)
             threading.Timer(1.5, _reiniciar).start()
         except Exception as e:
             estado.update(error=f"No se pudo actualizar: {e}", progreso=0)
-    threading.Thread(target=trabajo, daemon=True).start()
+    if esperar:
+        trabajo()
+    else:
+        threading.Thread(target=trabajo, daemon=True).start()
