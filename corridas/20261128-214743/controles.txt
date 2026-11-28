@@ -1,0 +1,31 @@
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+  from starlette.testclient import TestClient as TestClient  # noqa
+ok   personaje empieza
+ok   personaje: pausar responde
+ok   personaje: se detiene
+ok   personaje: queda en pausa con reintentar ({'archivo': 'rata.mp4', 'rol': 'rabia', 'error': None, 'detalle': None, 'pausado': True, 'mensaje': 'En pausa: rata.mp4. Pulsa «Reanudar» para seguir.', 'progreso': 9, 'trabajando': False, 'puede_reintentar': True})
+ok   personaje: reintentar responde
+ok   personaje: termina tras reintentar
+ok   personaje: reintenta con el mismo rol
+ok   quitar clip responde al instante con la IA ocupada
+ok   proyecto: avisa que espera su turno
+ok   proyecto: se pausa mientras espera
+ok   proyecto: queda en pausa
+ok   exportar empieza
+ok   exportar: muestra avance
+ok   exportar: no se lanza dos veces
+ok   exportar: se cancela
+ok   descarga: no toca el estado de los videos de referencia
+ok   descarga: tiene su propio estado
+ok   actualizar: avisa que hay trabajos
+ok   actualizar: acepta pausar todo
+ok   actualizar: pausa y luego aplica
+ok   actualizar: anota qué retomar
+ok   al abrir: retoma el proyecto pausado
+ok   actualizar: se puede cancelar mientras espera
+ok   actualizar cancelada: no aplica ni deja pendientes
+ok   diagnóstico: arma el informe
+ok   pausar todo responde
+ok   salud: espacio en disco
+ok   ventana: tiene el botón Ayuda
+== fallos: 0
