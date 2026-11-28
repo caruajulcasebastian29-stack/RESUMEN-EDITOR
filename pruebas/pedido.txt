@@ -1,1 +1,1 @@
-pausar/reanudar/reintentar/cancelar en todo + Ayuda (arreglos3, intento 2: ver dónde se cuelga la prueba)
+errores del modelo no tumban el estudio + porcentajes (arreglos4, intento 1)

@@ -1,0 +1,496 @@
+diff --git a/interfaz/index.html b/interfaz/index.html
+index 6d1ee04..534c1aa 100644
+--- a/interfaz/index.html
++++ b/interfaz/index.html
+@@ -72,2 +72,4 @@
+                     border-radius:10px; padding:12px 14px; font-size:13px; z-index:50; box-shadow:0 6px 24px #0008; }
++  .pct { display:block; text-align:right; font-size:12px; color:var(--amarillo); margin-top:3px;
++         font-variant-numeric:tabular-nums; }
+   pre.detalle { white-space:pre-wrap; font-size:11px; color:var(--suave); max-height:220px; overflow:auto; }
+@@ -732,3 +734,18 @@ $("#btn-copiar-informe").onclick = async () => {
+ };
+-cargarLista(); revisarSalud(); revisarActualizacion();
++// porcentaje con dos decimales al lado de cada barra amarilla, siempre al día
++function etiquetarBarras() {
++  document.querySelectorAll(".barra").forEach(b => {
++    let e = b.nextElementSibling;
++    if (!e || !e.classList.contains("pct")) { e = document.createElement("span"); e.className = "pct"; b.after(e); }
++    const i = b.querySelector("i"), v = parseFloat(i && i.style.width) || 0;
++    const oculta = b.classList.contains("oculto") || b.offsetParent === null;
++    const t = oculta ? "" : v.toFixed(2) + " %";
++    if (e.textContent !== t) e.textContent = t;  // solo si cambió (si no, se vigilaría a sí mismo sin fin)
++  });
++}
++let pendienteBarras = false;
++new MutationObserver(() => { if (!pendienteBarras) { pendienteBarras = true;
++  requestAnimationFrame(() => { pendienteBarras = false; etiquetarBarras(); }); } })
++  .observe(document.body, {subtree:true, childList:true, attributes:true, attributeFilter:["style","class"]});
++cargarLista(); revisarSalud(); revisarActualizacion(); etiquetarBarras();
+ </script>
+diff --git a/resumen_editor/cerebro/comprension.py b/resumen_editor/cerebro/comprension.py
+index 697d8b5..a7480b5 100644
+--- a/resumen_editor/cerebro/comprension.py
++++ b/resumen_editor/cerebro/comprension.py
+@@ -112,7 +112,10 @@ def analizar(carpeta: Path, archivo: str, dur: float, tomas: list[dict], vistas:
+         antes = " ".join(t["que_pasa"] for t in hecho["tramos"][-2:]) or "es el inicio del video"
+-        r = ia.estructurado(PEDIDO_TRAMO.format(a=a, b=b, tomas="\n".join(lineas_tomas) or "-",
+-                                                voz="\n".join(lineas_voz) or "- (sin voz)", textos=textos,
+-                                                sonidos=sons, musica=mus, antes=antes),
+-                            Tramo, papel="experto", sistema=SISTEMA, contexto=8192)
+-        hecho["tramos"].append({"desde": a, "hasta": b, **json.loads(r.model_dump_json())})
++        try:
++            r = ia.estructurado(PEDIDO_TRAMO.format(a=a, b=b, tomas="\n".join(lineas_tomas) or "-",
++                                                    voz="\n".join(lineas_voz) or "- (sin voz)", textos=textos,
++                                                    sonidos=sons, musica=mus, antes=antes),
++                                Tramo, papel="experto", sistema=SISTEMA, contexto=8192)
++            hecho["tramos"].append({"desde": a, "hasta": b, **json.loads(r.model_dump_json())})
++        except ia.ErrorIA:  # un tramo que el modelo no pudo describir no tumba todo el estudio
++            hecho["tramos"].append({"desde": a, "hasta": b, **ia.vacio(Tramo), "sin_respuesta": True})
+         destino.write_text(json.dumps(hecho, ensure_ascii=False, indent=1), encoding="utf-8")
+@@ -125,6 +128,9 @@ def analizar(carpeta: Path, archivo: str, dur: float, tomas: list[dict], vistas:
+                           "textos": texto.get("resumen", {}).get("por_minuto")}, ensure_ascii=False)
+-    g = ia.estructurado(PEDIDO_GLOBAL.format(archivo=archivo, dur=dur, tramos=resumen_tramos, medidas=medidas,
+-                                             reglas=reglas[:5000] or "(todavía no tiene reglas)"),
+-                        Global, papel="experto", sistema=SISTEMA, contexto=12288)
+-    hecho["global"] = json.loads(g.model_dump_json())
++    try:
++        g = ia.estructurado(PEDIDO_GLOBAL.format(archivo=archivo, dur=dur, tramos=resumen_tramos, medidas=medidas,
++                                                 reglas=reglas[:5000] or "(todavía no tiene reglas)"),
++                            Global, papel="experto", sistema=SISTEMA, contexto=12288)
++        hecho["global"] = json.loads(g.model_dump_json())
++    except ia.ErrorIA:  # lo de cada tramo ya está guardado; el resumen general queda en blanco
++        hecho["global"] = dict(ia.vacio(Global), sin_respuesta=True)
+     destino.write_text(json.dumps(hecho, ensure_ascii=False, indent=1), encoding="utf-8")
+diff --git a/resumen_editor/cerebro/entender.py b/resumen_editor/cerebro/entender.py
+index 64b2649..23a33a1 100644
+--- a/resumen_editor/cerebro/entender.py
++++ b/resumen_editor/cerebro/entender.py
+@@ -92,5 +92,8 @@ def mapa(carpeta: Path, pal: dict, ts: list[dict], vistas: list[dict], dur: floa
+             conocidos = "; ".join(f"{p['nombre']} ({p['aspecto']})" for p in personajes.values()) or "ninguno"
+-            r = ia.estructurado(PEDIDO.format(a=a, b=b, lineas=lineas, conocidos=conocidos), Tramo,
+-                                papel="escritor", sistema=SISTEMA, contexto=12288)
+-            t = json.loads(r.model_dump_json())
++            try:
++                r = ia.estructurado(PEDIDO.format(a=a, b=b, lineas=lineas, conocidos=conocidos), Tramo,
++                                    papel="escritor", sistema=SISTEMA, contexto=12288)
++                t = json.loads(r.model_dump_json())
++            except ia.ErrorIA:  # un tramo que el modelo no pudo leer se deja vacío y se sigue
++                t = {"personajes": [], "hechos": [], "sin_respuesta": True}
+             for p in t["personajes"]:
+diff --git a/resumen_editor/cerebro/estudio.py b/resumen_editor/cerebro/estudio.py
+index ba0064d..6a7df9d 100644
+--- a/resumen_editor/cerebro/estudio.py
++++ b/resumen_editor/cerebro/estudio.py
+@@ -176,4 +176,7 @@ def _leer_y_sacar_reglas(aviso) -> list[dict]:
+             for trozo in _trozos(texto):
+-                r = ia.estructurado(PEDIDO_REGLAS.format(fuente=nombre, texto=trozo), Reglas, papel="rapido",
+-                                    sistema=SISTEMA_ESTUDIO, contexto=8192, maximo=3000)
++                try:
++                    r = ia.estructurado(PEDIDO_REGLAS.format(fuente=nombre, texto=trozo), Reglas, papel="rapido",
++                                        sistema=SISTEMA_ESTUDIO, contexto=8192, maximo=3000)
++                except ia.ErrorIA:  # un trozo que no pudo leer se salta; el resto de la fuente sigue
++                    continue
+                 de_esta += [{**json.loads(x.model_dump_json()), "fuente": nombre} for x in r.reglas]
+@@ -198,5 +201,9 @@ def _juntar(crudas: list[dict], aviso) -> dict:
+                               for r in rs)
+-            j = ia.estructurado(PEDIDO_JUNTAR.format(tema=tema, reglas=lista[:10000]), Reglas, papel="rapido",
+-                                sistema=SISTEMA_ESTUDIO, contexto=8192)
+-            final[tema] = [{**json.loads(x.model_dump_json()), "fuente": f"{len(fuentes)} fuentes"} for x in j.reglas]
++            try:
++                j = ia.estructurado(PEDIDO_JUNTAR.format(tema=tema, reglas=lista[:10000]), Reglas, papel="rapido",
++                                    sistema=SISTEMA_ESTUDIO, contexto=8192)
++                final[tema] = [{**json.loads(x.model_dump_json()), "fuente": f"{len(fuentes)} fuentes"}
++                               for x in j.reglas]
++            except ia.ErrorIA:  # si no pudo resumirlas, se quedan las reglas sin juntar
++                final[tema] = rs
+         aviso(f"Ordenando lo aprendido ({tema})", 50 + 15 * (k + 1) / len(por_tema))
+@@ -267,3 +274,3 @@ def estudiar(aviso=None, forzar: bool = False) -> dict:
+         externo(m, p)
+-        _estado(mensaje=m, progreso=round(p))
++        _estado(mensaje=m, progreso=round(p, 2))
+     h = huella()
+diff --git a/resumen_editor/cerebro/ia.py b/resumen_editor/cerebro/ia.py
+index d239efc..9c6e4ef 100644
+--- a/resumen_editor/cerebro/ia.py
++++ b/resumen_editor/cerebro/ia.py
+@@ -137,4 +137,14 @@ def _limpiar(texto: str) -> str:
+ 
++def _pasajero(e: Exception) -> bool:
++    """Fallas de Ollama que se arreglan solas esperando un poco: se cayó el proceso del modelo, se quedó sin
++    memoria al cargarlo, se está reiniciando o no contestó a tiempo."""
++    t = str(e).lower() + " " + str(getattr(e, "__cause__", "") or "").lower()
++    return isinstance(e, (TimeoutError, OSError)) or any(x in t for x in (
++        "500", "502", "503", "unexpectedly", "stopped", "memory", "connection", "no se pudo hablar", "timed out",
++        "eof", "reset", "busy", "loading"))
++
++
+ def _generar(datos: dict, espera: float = 1800) -> str:
+-    """Llama a /api/generate. Si el modelo no admite la opción de razonamiento, la quita y repite."""
++    """Llama a /api/generate. Si el modelo no admite la opción de razonamiento, la quita y repite.
++    Si la respuesta llega vacía pero el modelo escribió su razonamiento aparte, se usa eso."""
+     try:
+@@ -146,3 +156,44 @@ def _generar(datos: dict, espera: float = 1800) -> str:
+         r = _post("/api/generate", datos, espera)
+-    return _limpiar(r["response"])
++    texto = _limpiar(r.get("response") or "")
++    if not texto and r.get("thinking"):
++        texto = _limpiar(r["thinking"])
++    return texto
++
++
++def _solo_json(texto: str) -> str:
++    """Si el modelo escribió algo antes o después del JSON, se queda con el JSON."""
++    texto = texto.strip()
++    if texto.startswith("```"):
++        texto = texto.strip("`").removeprefix("json").strip()
++    a, b = texto.find("{"), texto.rfind("}")
++    return texto[a:b + 1] if 0 <= a < b else texto
++
++
++def vacio(esquema) -> dict:
++    """Una respuesta en blanco con la forma del esquema, para seguir cuando el modelo no pudo con un trozo."""
++    import enum
++    import typing
++    salida = {}
++    for nombre_campo, campo in esquema.model_fields.items():
++        t = campo.annotation
++        origen = typing.get_origin(t)
++        if origen is typing.Union or str(origen) == "types.UnionType":
++            t = next(x for x in typing.get_args(t) if x is not type(None))
++            origen = typing.get_origin(t)
++        if origen in (list, tuple, set):
++            salida[nombre_campo] = []
++        elif origen is dict:
++            salida[nombre_campo] = {}
++        elif isinstance(t, type) and issubclass(t, enum.Enum):
++            valores = [m.value for m in t]
++            salida[nombre_campo] = "otro" if "otro" in valores else valores[-1]
++        elif isinstance(t, type) and issubclass(t, BaseModel):
++            salida[nombre_campo] = vacio(t)
++        elif t is bool:
++            salida[nombre_campo] = False
++        elif t in (int, float):
++            salida[nombre_campo] = 0
++        else:
++            salida[nombre_campo] = ""
++    return salida
+ 
+@@ -155,12 +206,31 @@ def preguntar(prompt: str, *, papel: str = "rapido", sistema: str = "", imagenes
+               temperatura: float = 0.4, contexto: int = 8192, pensar: bool = False,
+-              maximo: int = 4096, espera: float = 1800) -> str:
+-    """Respuesta libre en texto. `maximo`: tope de tokens (evita que el modelo se quede repitiendo sin fin)."""
++              maximo: int = 4096, espera: float = 1800, intentos: int = 3) -> str:
++    """Respuesta libre en texto. `maximo`: tope de tokens (evita que el modelo se quede repitiendo sin fin).
++    Si Ollama falla de pasada o la respuesta llega vacía, espera un poco y lo vuelve a intentar."""
+     prompt, sistema = _con_experto(papel, prompt, sistema)
+-    datos = {"model": nombre(papel), "prompt": prompt, "system": sistema, "stream": False,
+-             "think": pensar, "keep_alive": "10m",
+-             "options": {"temperature": temperatura, "num_ctx": contexto, "num_predict": maximo,
+-                         "repeat_penalty": 1.1}}
+-    if imagenes:
+-        datos["images"] = [_imagen(i) for i in imagenes]
+-    return _generar(datos, espera)
++    ultimo = None
++    for intento in range(intentos):
++        datos = {"model": nombre(papel), "prompt": prompt, "system": sistema, "stream": False,
++                 "think": pensar, "keep_alive": "10m",
++                 "options": {"temperature": temperatura, "num_ctx": contexto, "num_predict": maximo,
++                             "repeat_penalty": 1.1}}
++        if imagenes:
++            datos["images"] = [_imagen(i) for i in imagenes]
++        try:
++            texto = _generar(datos, espera)
++        except Exception as e:
++            if not _pasajero(e):
++                raise
++            ultimo = e
++            time.sleep(ESPERA_REINTENTO_S * (intento + 1))
++            continue
++        if texto:
++            return texto
++        ultimo = ErrorIA("respuesta vacía")
++        contexto = min(contexto * 2, 16384)
++        temperatura = min(0.9, temperatura + 0.2)
++    raise ErrorIA(f"El modelo no respondió después de {intentos} intentos: {ultimo}")
++
++
++ESPERA_REINTENTO_S = 10
+ 
+@@ -169,4 +239,8 @@ def estructurado(prompt: str, esquema: Type[M], *, papel: str = "rapido", sistem
+                  imagenes=None, temperatura: float = 0.2, contexto: int = 8192,
+-                 intentos: int = 3, maximo: int = 6000, espera: float = 1800) -> M:
+-    """Respuesta que cumple un esquema pydantic. Reintenta mostrando el error al modelo."""
++                 intentos: int = 4, maximo: int = 6000, espera: float = 1800) -> M:
++    """Respuesta que cumple un esquema pydantic. Reintenta mostrando el error al modelo.
++
++    Cada intento fallido cambia algo para no repetir el mismo error: más espacio de contexto (una respuesta
++    vacía suele ser porque el pedido con imágenes no cabía), menos imágenes, otra temperatura. Si Ollama se
++    cae o se queda sin memoria, espera y vuelve a intentar."""
+     nota = ""
+@@ -174,3 +248,4 @@ def estructurado(prompt: str, esquema: Type[M], *, papel: str = "rapido", sistem
+     prompt, sistema = _con_experto(papel, prompt, sistema)
+-    for _ in range(intentos):
++    imagenes = list(imagenes or [])
++    for intento in range(intentos):
+         datos = {"model": nombre(papel), "prompt": prompt + nota, "system": sistema,
+@@ -184,8 +259,18 @@ def estructurado(prompt: str, esquema: Type[M], *, papel: str = "rapido", sistem
+             texto = _generar(datos, espera)
+-        except (TimeoutError, OSError) as e:  # se colgó (suele ser un bucle repitiendo texto): otro intento
+-            ultimo = e
+-            temperatura = max(0.05, temperatura - 0.1) + 0.2
++        except Exception as e:
++            if not _pasajero(e):
++                raise
++            ultimo = e  # se colgó, se cayó o se quedó sin memoria: esperar y otro intento
++            time.sleep(ESPERA_REINTENTO_S * (intento + 1))
++            temperatura = min(0.8, temperatura + 0.1)
++            continue
++        if not texto.strip():
++            ultimo = ErrorIA("el modelo devolvió una respuesta vacía")
++            contexto = min(contexto * 2, 16384)
++            if len(imagenes) > 1:
++                imagenes = imagenes[-1:]
++            temperatura = min(0.8, temperatura + 0.2)
+             continue
+         try:
+-            return esquema.model_validate_json(texto)
++            return esquema.model_validate_json(_solo_json(texto))
+         except ValidationError as e:
+@@ -195,3 +280,5 @@ def estructurado(prompt: str, esquema: Type[M], *, papel: str = "rapido", sistem
+             temperatura = max(0.05, temperatura - 0.1)
+-    raise ErrorIA(f"El modelo no devolvió un JSON válido: {ultimo}")
++            if intento >= 1:
++                contexto = min(contexto * 2, 16384)
++    raise ErrorIA(f"El modelo no devolvió un JSON válido después de {intentos} intentos: {str(ultimo)[:300]}")
+ 
+diff --git a/resumen_editor/cerebro/imagen.py b/resumen_editor/cerebro/imagen.py
+index 05342e6..ec5199a 100644
+--- a/resumen_editor/cerebro/imagen.py
++++ b/resumen_editor/cerebro/imagen.py
+@@ -116,11 +116,13 @@ def analizar(video: Path, carpeta: Path, tomas: list[dict], aviso=None) -> list[
+                 imagenes.insert(0, _fotograma(video, t["inicio"] + dur * 0.2, fotos / f"toma_{t['n']:04d}_a.jpg"))
+-            r = ia.estructurado(PEDIDO.format(ini=t["inicio"], fin=t["fin"]), Toma, papel="vision",
+-                                sistema=SISTEMA, imagenes=imagenes, contexto=4096)
+-            vista = json.loads(r.model_dump_json())
+-            anterior = (huella, vista, t["n"])
++            try:
++                r = ia.estructurado(PEDIDO.format(ini=t["inicio"], fin=t["fin"]), Toma, papel="vision",
++                                    sistema=SISTEMA, imagenes=imagenes, contexto=6144, espera=300)
++                vista = json.loads(r.model_dump_json())
++                anterior = (huella, vista, t["n"])
++            except ia.ErrorIA:  # el modelo no pudo con esta toma: se anota en blanco y se sigue con la próxima
++                vista = dict(ia.vacio(Toma), sin_describir=True)
+         hechas.append({"n": t["n"], **vista})
+-        if i % 10 == 9 or i == len(tomas) - 1:
+-            destino.write_text(json.dumps(hechas, ensure_ascii=False, indent=1), encoding="utf-8")
+-            if aviso:
+-                aviso("Mirando cada toma", 100 * (i + 1) / len(tomas))
++        destino.write_text(json.dumps(hechas, ensure_ascii=False), encoding="utf-8")  # cada toma queda guardada
++        if aviso:  # revisa la pausa en cada toma
++            aviso("Mirando cada toma", 100 * (i + 1) / len(tomas))
+     ia.liberar("vision")
+diff --git a/resumen_editor/cerebro/narracion.py b/resumen_editor/cerebro/narracion.py
+index d0a0d7c..159ff33 100644
+--- a/resumen_editor/cerebro/narracion.py
++++ b/resumen_editor/cerebro/narracion.py
+@@ -124,4 +124,7 @@ def analizar(carpeta: Path, palabras: dict, tomas: list[dict], vistas: list[dict
+         lineas = _lineas(tramos, por_n, tomas, 0, 60)
+-        previo["gancho"] = json.loads(ia.estructurado(PEDIDO_GANCHO.format(lineas=lineas), Gancho,
+-                                                      papel="rapido", sistema=SISTEMA).model_dump_json())
++        try:
++            previo["gancho"] = json.loads(ia.estructurado(PEDIDO_GANCHO.format(lineas=lineas), Gancho,
++                                                          papel="rapido", sistema=SISTEMA).model_dump_json())
++        except ia.ErrorIA:
++            previo["gancho"] = dict(ia.vacio(Gancho), sin_respuesta=True)
+     ventanas = previo["ventanas"]
+@@ -132,5 +135,8 @@ def analizar(carpeta: Path, palabras: dict, tomas: list[dict], vistas: list[dict
+         if lineas:
+-            r = ia.estructurado(PEDIDO.format(a=a, b=b, lineas=lineas), Ventana, papel="rapido",
+-                                sistema=SISTEMA, contexto=8192)
+-            ventanas.append({"desde": a, "hasta": b, **json.loads(r.model_dump_json())})
++            try:
++                r = ia.estructurado(PEDIDO.format(a=a, b=b, lineas=lineas), Ventana, papel="rapido",
++                                    sistema=SISTEMA, contexto=8192)
++                ventanas.append({"desde": a, "hasta": b, **json.loads(r.model_dump_json())})
++            except ia.ErrorIA:  # un trozo que el modelo no pudo leer no tumba todo el estudio
++                ventanas.append({"desde": a, "hasta": b, **ia.vacio(Ventana), "sin_respuesta": True})
+         else:
+diff --git a/resumen_editor/cerebro/personaje.py b/resumen_editor/cerebro/personaje.py
+index 80703c0..5fa526a 100644
+--- a/resumen_editor/cerebro/personaje.py
++++ b/resumen_editor/cerebro/personaje.py
+@@ -141,5 +141,8 @@ def marcar(frases: list[dict], rol: str, avance=None) -> list[dict]:
+             f"{' · ' + ', '.join(f['sonidos']) if f['sonidos'] else ''}" for k, f in enumerate(grupo))
+-        r = ia.estructurado(PEDIDO_LINEAS.format(rol=_rol_texto(rol), frases=texto_frases), Lineas,
+-                            papel="experto", sistema=SISTEMA, contexto=8192, maximo=3000)
+-        por_n = {x.n: x for x in r.lineas}
++        try:
++            r = ia.estructurado(PEDIDO_LINEAS.format(rol=_rol_texto(rol), frases=texto_frases), Lineas,
++                                papel="experto", sistema=SISTEMA, contexto=8192, maximo=3000)
++            por_n = {x.n: x for x in r.lineas}
++        except ia.ErrorIA:  # este grupo de frases queda sin marcar, el resto sigue
++            por_n = {}
+         for k, f in enumerate(grupo):
+diff --git a/resumen_editor/complementos.py b/resumen_editor/complementos.py
+index 3b89751..d88a0a1 100644
+--- a/resumen_editor/complementos.py
++++ b/resumen_editor/complementos.py
+@@ -67,3 +67,3 @@ def _aviso(mensaje: str, progreso: float) -> None:
+         raise _Cancelado()
+-    _estado.update(mensaje=mensaje, progreso=round(progreso))
++    _estado.update(mensaje=mensaje, progreso=round(progreso, 2))
+ 
+diff --git a/resumen_editor/proyecto.py b/resumen_editor/proyecto.py
+index 53daaa7..1eceb84 100644
+--- a/resumen_editor/proyecto.py
++++ b/resumen_editor/proyecto.py
+@@ -22,2 +22,3 @@ import subprocess
+ import threading
++import time
+ import traceback
+@@ -35,2 +36,6 @@ os.environ.setdefault("RESUMEN_EDITOR_MODELOS", str(DATOS / "modelos"))
+ 
++REINTENTOS = 3
++ESPERA_REINTENTO_S = 60
++
++
+ class Cancelado(Exception):
+@@ -129,3 +134,3 @@ class Proyecto:
+             self.revisar_parada()
+-            self.guardar_estado(paso=paso, mensaje=mensaje, progreso=round(progreso))
++            self.guardar_estado(paso=paso, mensaje=mensaje, progreso=round(progreso, 2))
+         return aviso
+@@ -173,3 +178,3 @@ class Proyecto:
+             motor.generar(f, destino)
+-            self.guardar_estado(progreso=round(100 * (i + 1) / len(frases)))
++            self.guardar_estado(progreso=round(100 * (i + 1) / len(frases), 2))
+ 
+@@ -201,3 +206,3 @@ class Proyecto:
+             partes.append(pieza)
+-            self.guardar_estado(progreso=round(100 * (i + 1) / len(frases)))
++            self.guardar_estado(progreso=round(100 * (i + 1) / len(frases), 2))
+         montaje.unir(partes, self.dir / "resumen.mp4")
+@@ -330,4 +335,5 @@ class Proyecto:
+         def trabajo():
+-            try:
+-                from .turno import turno
++            from .turno import turno
++
++            def hacer():
+                 with turno(revisar=self.revisar_parada,
+@@ -344,2 +350,17 @@ class Proyecto:
+                     self.montar()
++            try:
++                for intento in range(REINTENTOS):  # si algo pasajero falla, sigue solo desde donde quedó
++                    try:
++                        hacer()
++                        break
++                    except Cancelado:
++                        raise
++                    except Exception as e:
++                        if intento == REINTENTOS - 1:
++                            raise
++                        for falta in range(ESPERA_REINTENTO_S, 0, -1):
++                            self.revisar_parada()
++                            self.guardar_estado(mensaje=f"Algo falló ({str(e)[:160]}). Lo reintento solo en {falta} s, "
++                                                        f"desde donde quedó (intento {intento + 2} de {REINTENTOS}).")
++                            time.sleep(1)
+             except Cancelado:
+diff --git a/resumen_editor/servidor.py b/resumen_editor/servidor.py
+index 47c29e4..56f230f 100644
+--- a/resumen_editor/servidor.py
++++ b/resumen_editor/servidor.py
+@@ -155,3 +155,3 @@ def exportar(nombre: str, formato: str = Form("youtube"), partes: int = Form(1))
+     def aviso(m, pr):
+-        ex["estado"].update(mensaje=m, progreso=round(pr))
++        ex["estado"].update(mensaje=m, progreso=round(pr, 2))
+ 
+@@ -263,3 +263,3 @@ def descargar_modelos():
+             raise P.Cancelado()
+-        _descarga["estado"] = {"mensaje": msg, "progreso": round(p), "error": None}
++        _descarga["estado"] = {"mensaje": msg, "progreso": round(p, 2), "error": None}
+ 
+@@ -338,2 +338,28 @@ def _video_de(video_id: str):
+ 
++REINTENTOS = 3          # veces que un trabajo largo se reintenta solo antes de pedir ayuda
++ESPERA_REINTENTO_S = 60
++
++
++def _con_reintentos(hacer, avisar, parar: threading.Event):
++    """Corre `hacer()`. Si falla por algo pasajero (Ollama se cayó, se quedó sin memoria, internet), espera un
++    minuto y lo vuelve a intentar desde donde quedó (todo lo hecho está guardado). Solo tras varios intentos
++    muestra el error. Se puede pausar mientras espera."""
++    import time
++    for intento in range(REINTENTOS):
++        try:
++            return hacer()
++        except P.Cancelado:
++            raise
++        except Exception as e:
++            if intento == REINTENTOS - 1:
++                raise
++            print(f"[aviso] reintento {intento + 2}: {e}", flush=True)
++            for falta in range(ESPERA_REINTENTO_S, 0, -1):
++                if parar.is_set():
++                    raise P.Cancelado()
++                avisar(f"Algo falló ({str(e)[:160]}). Lo reintento solo en {falta} s, desde donde quedó "
++                       f"(intento {intento + 2} de {REINTENTOS}).")
++                time.sleep(1)
++
++
+ def _empezar_estudio(destino) -> None:
+@@ -345,3 +371,13 @@ def _empezar_estudio(destino) -> None:
+             raise P.Cancelado()
+-        _estado_ref(mensaje=m, progreso=round(p))
++        _estado_ref(mensaje=m, progreso=round(p, 2))
++
++    def esperando():
++        if _ref["parar"].is_set():
++            raise P.Cancelado()
++        _estado_ref(mensaje="Esperando su turno (la IA está ocupada con otra tarea)…")
++
++    def hacer():
++        with turno(revisar=esperando):
++            _estado_ref(mensaje="Empezando")
++            aprender.aprender(destino, aviso=aviso)
+ 
+@@ -350,6 +386,4 @@ def _empezar_estudio(destino) -> None:
+             _estado_ref(video=destino.name, video_id=aprender.ident(destino), error=None, detalle=None,
+-                        mensaje="Empezando", progreso=1, pausado=False)
+-            with turno(revisar=lambda: aviso("Esperando su turno (la IA está ocupada con otra tarea)…", 1)):
+-                _estado_ref(mensaje="Empezando")
+-                aprender.aprender(destino, aviso=aviso)
++                        mensaje="Empezando", pausado=False)
++            _con_reintentos(hacer, lambda m: _estado_ref(mensaje=m), _ref["parar"])
+             _estado_ref(mensaje=f"Aprendido: {destino.name}. Ahora repasa lo nuevo.", progreso=100)
+@@ -464,5 +498,7 @@ def _repasar(forzar: bool = False) -> None:
+     def trabajo():
+-        try:
++        def hacer():
+             with turno(revisar=lambda: aviso("", 0)):
+                 estudio.estudiar(aviso=aviso, forzar=forzar)
++        try:
++            _con_reintentos(hacer, lambda m: estudio._estado(mensaje=m, error=None), _est["parar"])
+         except P.Cancelado:
+@@ -576,3 +612,13 @@ def _empezar_personaje(destino: Path, rol: str) -> None:
+             raise P.Cancelado()
+-        _estado_pj(mensaje=m, progreso=round(p))
++        _estado_pj(mensaje=m, progreso=round(p, 2))
++
++    def esperando():
++        if _pj["parar"].is_set():
++            raise P.Cancelado()
++        _estado_pj(mensaje="Esperando su turno (la IA está ocupada con otra tarea)…")
++
++    def hacer():
++        with turno(revisar=esperando):
++            personaje.estudiar_clip(destino, rol, aviso)
++            personaje.armar_perfil(aviso)
+ 
+@@ -582,5 +628,3 @@ def _empezar_personaje(destino: Path, rol: str) -> None:
+                        mensaje="Empezando", progreso=1)
+-            with turno(revisar=lambda: aviso("Esperando su turno (la IA está ocupada con otra tarea)…", 1)):
+-                personaje.estudiar_clip(destino, rol, aviso)
+-                personaje.armar_perfil(aviso)
++            _con_reintentos(hacer, lambda m: _estado_pj(mensaje=m), _pj["parar"])
+             _estado_pj(mensaje=f"Personaje actualizado con {destino.name}. Ahora repasa lo nuevo.", progreso=100)
