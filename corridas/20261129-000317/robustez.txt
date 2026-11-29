@@ -1,0 +1,22 @@
+ok   vacía y luego buena: se recupera
+ok   al reintentar sube el contexto y deja una imagen
+ok   JSON rodeado de texto: lo encuentra
+ok   respuesta en el razonamiento: la usa
+ok   Ollama se cae una vez: espera y sigue
+ok   modelo que no existe: avisa al toque sin reintentar
+ok   siempre vacía: error claro tras los intentos
+ok   vacio(): respuesta en blanco válida
+ok   una toma fallida se salta y sigue
+ok   revisa la pausa en cada toma (12 de 12)
+ok   al pausar, lo mirado queda guardado
+[aviso] reintento 2: se cayó Ollama
+[aviso] reintento 3: se cayó Ollama
+ok   referencia: se reintenta sola y termina (3 intentos)
+[aviso] reintento 2: se cayó Ollama
+ok   referencia: se puede pausar mientras espera el reintento
+[aviso] reintento 2: se cayó Ollama
+ok   referencia: tras los reintentos sí muestra el error
+ok   progreso con decimales
+ok   proyecto: se reintenta solo y sigue
+ok   ventana: porcentaje con dos decimales junto a cada barra
+== fallos: 0
