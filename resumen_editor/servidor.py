@@ -153,7 +153,7 @@ def exportar(nombre: str, formato: str = Form("youtube"), partes: int = Form(1))
                                       "partes": max(1, min(6, partes))}}
 
     def aviso(m, pr):
-        ex["estado"].update(mensaje=m, progreso=round(pr))
+        ex["estado"].update(mensaje=m, progreso=round(pr, 2))
 
     def trabajo():
         try:
@@ -261,7 +261,7 @@ def descargar_modelos():
     def aviso(msg, p):
         if _descarga["parar"].is_set():
             raise P.Cancelado()
-        _descarga["estado"] = {"mensaje": msg, "progreso": round(p), "error": None}
+        _descarga["estado"] = {"mensaje": msg, "progreso": round(p, 2), "error": None}
 
     def trabajo():
         try:
@@ -336,6 +336,32 @@ def _video_de(video_id: str):
     return None
 
 
+REINTENTOS = 3          # veces que un trabajo largo se reintenta solo antes de pedir ayuda
+ESPERA_REINTENTO_S = 60
+
+
+def _con_reintentos(hacer, avisar, parar: threading.Event):
+    """Corre `hacer()`. Si falla por algo pasajero (Ollama se cayó, se quedó sin memoria, internet), espera un
+    minuto y lo vuelve a intentar desde donde quedó (todo lo hecho está guardado). Solo tras varios intentos
+    muestra el error. Se puede pausar mientras espera."""
+    import time
+    for intento in range(REINTENTOS):
+        try:
+            return hacer()
+        except P.Cancelado:
+            raise
+        except Exception as e:
+            if intento == REINTENTOS - 1:
+                raise
+            print(f"[aviso] reintento {intento + 2}: {e}", flush=True)
+            for falta in range(ESPERA_REINTENTO_S, 0, -1):
+                if parar.is_set():
+                    raise P.Cancelado()
+                avisar(f"Algo falló ({str(e)[:160]}). Lo reintento solo en {falta} s, desde donde quedó "
+                       f"(intento {intento + 2} de {REINTENTOS}).")
+                time.sleep(1)
+
+
 def _empezar_estudio(destino) -> None:
     from .cerebro import aprender
     _ref["parar"].clear()
@@ -343,15 +369,23 @@ def _empezar_estudio(destino) -> None:
     def aviso(m, p):
         if _ref["parar"].is_set():
             raise P.Cancelado()
-        _estado_ref(mensaje=m, progreso=round(p))
+        _estado_ref(mensaje=m, progreso=round(p, 2))
+
+    def esperando():
+        if _ref["parar"].is_set():
+            raise P.Cancelado()
+        _estado_ref(mensaje="Esperando su turno (la IA está ocupada con otra tarea)…")
+
+    def hacer():
+        with turno(revisar=esperando):
+            _estado_ref(mensaje="Empezando")
+            aprender.aprender(destino, aviso=aviso)
 
     def trabajo():
         try:
             _estado_ref(video=destino.name, video_id=aprender.ident(destino), error=None, detalle=None,
-                        mensaje="Empezando", progreso=1, pausado=False)
-            with turno(revisar=lambda: aviso("Esperando su turno (la IA está ocupada con otra tarea)…", 1)):
-                _estado_ref(mensaje="Empezando")
-                aprender.aprender(destino, aviso=aviso)
+                        mensaje="Empezando", pausado=False)
+            _con_reintentos(hacer, lambda m: _estado_ref(mensaje=m), _ref["parar"])
             _estado_ref(mensaje=f"Aprendido: {destino.name}. Ahora repasa lo nuevo.", progreso=100)
             _repasar()
         except P.Cancelado:
@@ -462,9 +496,11 @@ def _repasar(forzar: bool = False) -> None:
             raise P.Cancelado()
 
     def trabajo():
-        try:
+        def hacer():
             with turno(revisar=lambda: aviso("", 0)):
                 estudio.estudiar(aviso=aviso, forzar=forzar)
+        try:
+            _con_reintentos(hacer, lambda m: estudio._estado(mensaje=m, error=None), _est["parar"])
         except P.Cancelado:
             estudio._estado(trabajando=False, mensaje="Estudio en pausa. Lo leído está guardado; «Reanudar» sigue.",
                             pausado=True)
@@ -574,15 +610,23 @@ def _empezar_personaje(destino: Path, rol: str) -> None:
     def aviso(m, p):
         if _pj["parar"].is_set():
             raise P.Cancelado()
-        _estado_pj(mensaje=m, progreso=round(p))
+        _estado_pj(mensaje=m, progreso=round(p, 2))
+
+    def esperando():
+        if _pj["parar"].is_set():
+            raise P.Cancelado()
+        _estado_pj(mensaje="Esperando su turno (la IA está ocupada con otra tarea)…")
+
+    def hacer():
+        with turno(revisar=esperando):
+            personaje.estudiar_clip(destino, rol, aviso)
+            personaje.armar_perfil(aviso)
 
     def trabajo():
         try:
             _estado_pj(archivo=destino.name, rol=rol, error=None, detalle=None, pausado=False,
                        mensaje="Empezando", progreso=1)
-            with turno(revisar=lambda: aviso("Esperando su turno (la IA está ocupada con otra tarea)…", 1)):
-                personaje.estudiar_clip(destino, rol, aviso)
-                personaje.armar_perfil(aviso)
+            _con_reintentos(hacer, lambda m: _estado_pj(mensaje=m), _pj["parar"])
             _estado_pj(mensaje=f"Personaje actualizado con {destino.name}. Ahora repasa lo nuevo.", progreso=100)
             _repasar()
         except P.Cancelado:

@@ -110,11 +110,14 @@ def analizar(carpeta: Path, archivo: str, dur: float, tomas: list[dict], vistas:
         mus = (f"ánimo {max(set(animos), key=animos.count) if animos else 'sin dato'}; "
                f"cambia en {', '.join(f'{c:.0f}s' for c in cambios) or 'ningún momento'}")
         antes = " ".join(t["que_pasa"] for t in hecho["tramos"][-2:]) or "es el inicio del video"
-        r = ia.estructurado(PEDIDO_TRAMO.format(a=a, b=b, tomas="\n".join(lineas_tomas) or "-",
-                                                voz="\n".join(lineas_voz) or "- (sin voz)", textos=textos,
-                                                sonidos=sons, musica=mus, antes=antes),
-                            Tramo, papel="experto", sistema=SISTEMA, contexto=8192)
-        hecho["tramos"].append({"desde": a, "hasta": b, **json.loads(r.model_dump_json())})
+        try:
+            r = ia.estructurado(PEDIDO_TRAMO.format(a=a, b=b, tomas="\n".join(lineas_tomas) or "-",
+                                                    voz="\n".join(lineas_voz) or "- (sin voz)", textos=textos,
+                                                    sonidos=sons, musica=mus, antes=antes),
+                                Tramo, papel="experto", sistema=SISTEMA, contexto=8192)
+            hecho["tramos"].append({"desde": a, "hasta": b, **json.loads(r.model_dump_json())})
+        except ia.ErrorIA:  # un tramo que el modelo no pudo describir no tumba todo el estudio
+            hecho["tramos"].append({"desde": a, "hasta": b, **ia.vacio(Tramo), "sin_respuesta": True})
         destino.write_text(json.dumps(hecho, ensure_ascii=False, indent=1), encoding="utf-8")
         if aviso:
             aviso("Describiendo lo que ve", 100 * (k + 1) / (n_tramos + 1))
@@ -123,10 +126,13 @@ def analizar(carpeta: Path, archivo: str, dur: float, tomas: list[dict], vistas:
     medidas = json.dumps({"tomas": len(tomas), "cortes_por_minuto": round(len(tomas) / max(dur / 60, 1e-6), 1),
                           "sonidos": sonidos.get("resumen"), "encuadre": encuadre.get("resumen"),
                           "textos": texto.get("resumen", {}).get("por_minuto")}, ensure_ascii=False)
-    g = ia.estructurado(PEDIDO_GLOBAL.format(archivo=archivo, dur=dur, tramos=resumen_tramos, medidas=medidas,
-                                             reglas=reglas[:5000] or "(todavía no tiene reglas)"),
-                        Global, papel="experto", sistema=SISTEMA, contexto=12288)
-    hecho["global"] = json.loads(g.model_dump_json())
+    try:
+        g = ia.estructurado(PEDIDO_GLOBAL.format(archivo=archivo, dur=dur, tramos=resumen_tramos, medidas=medidas,
+                                                 reglas=reglas[:5000] or "(todavía no tiene reglas)"),
+                            Global, papel="experto", sistema=SISTEMA, contexto=12288)
+        hecho["global"] = json.loads(g.model_dump_json())
+    except ia.ErrorIA:  # lo de cada tramo ya está guardado; el resumen general queda en blanco
+        hecho["global"] = dict(ia.vacio(Global), sin_respuesta=True)
     destino.write_text(json.dumps(hecho, ensure_ascii=False, indent=1), encoding="utf-8")
     return hecho
 

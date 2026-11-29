@@ -139,9 +139,12 @@ def marcar(frases: list[dict], rol: str, avance=None) -> list[dict]:
             f"n={i + k}: [{f['hablante']}] «{f['texto']}» · tono {f['tono_hz']} Hz · rango {f['rango_st']} st · "
             f"volumen {f.get('sobresale_db', 0):+.1f} dB · {f['palabras_s']} pal/s · {f.get('entonacion', '')}"
             f"{' · ' + ', '.join(f['sonidos']) if f['sonidos'] else ''}" for k, f in enumerate(grupo))
-        r = ia.estructurado(PEDIDO_LINEAS.format(rol=_rol_texto(rol), frases=texto_frases), Lineas,
-                            papel="experto", sistema=SISTEMA, contexto=8192, maximo=3000)
-        por_n = {x.n: x for x in r.lineas}
+        try:
+            r = ia.estructurado(PEDIDO_LINEAS.format(rol=_rol_texto(rol), frases=texto_frases), Lineas,
+                                papel="experto", sistema=SISTEMA, contexto=8192, maximo=3000)
+            por_n = {x.n: x for x in r.lineas}
+        except ia.ErrorIA:  # este grupo de frases queda sin marcar, el resto sigue
+            por_n = {}
         for k, f in enumerate(grupo):
             x = por_n.get(i + k)
             marcadas.append({**f, **(json.loads(x.model_dump_json()) if x else

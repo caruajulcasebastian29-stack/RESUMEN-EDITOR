@@ -122,17 +122,23 @@ def analizar(carpeta: Path, palabras: dict, tomas: list[dict], vistas: list[dict
     tramos = palabras["tramos"]
     if "gancho" not in previo:
         lineas = _lineas(tramos, por_n, tomas, 0, 60)
-        previo["gancho"] = json.loads(ia.estructurado(PEDIDO_GANCHO.format(lineas=lineas), Gancho,
-                                                      papel="rapido", sistema=SISTEMA).model_dump_json())
+        try:
+            previo["gancho"] = json.loads(ia.estructurado(PEDIDO_GANCHO.format(lineas=lineas), Gancho,
+                                                          papel="rapido", sistema=SISTEMA).model_dump_json())
+        except ia.ErrorIA:
+            previo["gancho"] = dict(ia.vacio(Gancho), sin_respuesta=True)
     ventanas = previo["ventanas"]
     a = len(ventanas) * VENTANA_S
     while a < dur:
         b = min(dur, a + VENTANA_S)
         lineas = _lineas(tramos, por_n, tomas, a, b)
         if lineas:
-            r = ia.estructurado(PEDIDO.format(a=a, b=b, lineas=lineas), Ventana, papel="rapido",
-                                sistema=SISTEMA, contexto=8192)
-            ventanas.append({"desde": a, "hasta": b, **json.loads(r.model_dump_json())})
+            try:
+                r = ia.estructurado(PEDIDO.format(a=a, b=b, lineas=lineas), Ventana, papel="rapido",
+                                    sistema=SISTEMA, contexto=8192)
+                ventanas.append({"desde": a, "hasta": b, **json.loads(r.model_dump_json())})
+            except ia.ErrorIA:  # un trozo que el modelo no pudo leer no tumba todo el estudio
+                ventanas.append({"desde": a, "hasta": b, **ia.vacio(Ventana), "sin_respuesta": True})
         else:
             ventanas.append({"desde": a, "hasta": b, "momentos": [], "tono": "", "apodos": []})
         destino.write_text(json.dumps(previo, ensure_ascii=False, indent=1), encoding="utf-8")

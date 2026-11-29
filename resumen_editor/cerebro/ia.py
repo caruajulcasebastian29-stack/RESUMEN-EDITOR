@@ -135,8 +135,18 @@ def _limpiar(texto: str) -> str:
     return texto.strip()
 
 
+def _pasajero(e: Exception) -> bool:
+    """Fallas de Ollama que se arreglan solas esperando un poco: se cayó el proceso del modelo, se quedó sin
+    memoria al cargarlo, se está reiniciando o no contestó a tiempo."""
+    t = str(e).lower() + " " + str(getattr(e, "__cause__", "") or "").lower()
+    return isinstance(e, (TimeoutError, OSError)) or any(x in t for x in (
+        "500", "502", "503", "unexpectedly", "stopped", "memory", "connection", "no se pudo hablar", "timed out",
+        "eof", "reset", "busy", "loading"))
+
+
 def _generar(datos: dict, espera: float = 1800) -> str:
-    """Llama a /api/generate. Si el modelo no admite la opción de razonamiento, la quita y repite."""
+    """Llama a /api/generate. Si el modelo no admite la opción de razonamiento, la quita y repite.
+    Si la respuesta llega vacía pero el modelo escribió su razonamiento aparte, se usa eso."""
     try:
         r = _post("/api/generate", datos, espera)
     except ErrorIA as e:
@@ -144,7 +154,48 @@ def _generar(datos: dict, espera: float = 1800) -> str:
             raise
         datos = {k: v for k, v in datos.items() if k != "think"}
         r = _post("/api/generate", datos, espera)
-    return _limpiar(r["response"])
+    texto = _limpiar(r.get("response") or "")
+    if not texto and r.get("thinking"):
+        texto = _limpiar(r["thinking"])
+    return texto
+
+
+def _solo_json(texto: str) -> str:
+    """Si el modelo escribió algo antes o después del JSON, se queda con el JSON."""
+    texto = texto.strip()
+    if texto.startswith("```"):
+        texto = texto.strip("`").removeprefix("json").strip()
+    a, b = texto.find("{"), texto.rfind("}")
+    return texto[a:b + 1] if 0 <= a < b else texto
+
+
+def vacio(esquema) -> dict:
+    """Una respuesta en blanco con la forma del esquema, para seguir cuando el modelo no pudo con un trozo."""
+    import enum
+    import typing
+    salida = {}
+    for nombre_campo, campo in esquema.model_fields.items():
+        t = campo.annotation
+        origen = typing.get_origin(t)
+        if origen is typing.Union or str(origen) == "types.UnionType":
+            t = next(x for x in typing.get_args(t) if x is not type(None))
+            origen = typing.get_origin(t)
+        if origen in (list, tuple, set):
+            salida[nombre_campo] = []
+        elif origen is dict:
+            salida[nombre_campo] = {}
+        elif isinstance(t, type) and issubclass(t, enum.Enum):
+            valores = [m.value for m in t]
+            salida[nombre_campo] = "otro" if "otro" in valores else valores[-1]
+        elif isinstance(t, type) and issubclass(t, BaseModel):
+            salida[nombre_campo] = vacio(t)
+        elif t is bool:
+            salida[nombre_campo] = False
+        elif t in (int, float):
+            salida[nombre_campo] = 0
+        else:
+            salida[nombre_campo] = ""
+    return salida
 
 
 def _imagen(ruta: Path | str) -> str:
@@ -153,26 +204,50 @@ def _imagen(ruta: Path | str) -> str:
 
 def preguntar(prompt: str, *, papel: str = "rapido", sistema: str = "", imagenes=None,
               temperatura: float = 0.4, contexto: int = 8192, pensar: bool = False,
-              maximo: int = 4096, espera: float = 1800) -> str:
-    """Respuesta libre en texto. `maximo`: tope de tokens (evita que el modelo se quede repitiendo sin fin)."""
+              maximo: int = 4096, espera: float = 1800, intentos: int = 3) -> str:
+    """Respuesta libre en texto. `maximo`: tope de tokens (evita que el modelo se quede repitiendo sin fin).
+    Si Ollama falla de pasada o la respuesta llega vacía, espera un poco y lo vuelve a intentar."""
     prompt, sistema = _con_experto(papel, prompt, sistema)
-    datos = {"model": nombre(papel), "prompt": prompt, "system": sistema, "stream": False,
-             "think": pensar, "keep_alive": "10m",
-             "options": {"temperature": temperatura, "num_ctx": contexto, "num_predict": maximo,
-                         "repeat_penalty": 1.1}}
-    if imagenes:
-        datos["images"] = [_imagen(i) for i in imagenes]
-    return _generar(datos, espera)
+    ultimo = None
+    for intento in range(intentos):
+        datos = {"model": nombre(papel), "prompt": prompt, "system": sistema, "stream": False,
+                 "think": pensar, "keep_alive": "10m",
+                 "options": {"temperature": temperatura, "num_ctx": contexto, "num_predict": maximo,
+                             "repeat_penalty": 1.1}}
+        if imagenes:
+            datos["images"] = [_imagen(i) for i in imagenes]
+        try:
+            texto = _generar(datos, espera)
+        except Exception as e:
+            if not _pasajero(e):
+                raise
+            ultimo = e
+            time.sleep(ESPERA_REINTENTO_S * (intento + 1))
+            continue
+        if texto:
+            return texto
+        ultimo = ErrorIA("respuesta vacía")
+        contexto = min(contexto * 2, 16384)
+        temperatura = min(0.9, temperatura + 0.2)
+    raise ErrorIA(f"El modelo no respondió después de {intentos} intentos: {ultimo}")
+
+
+ESPERA_REINTENTO_S = 10
 
 
 def estructurado(prompt: str, esquema: Type[M], *, papel: str = "rapido", sistema: str = "",
                  imagenes=None, temperatura: float = 0.2, contexto: int = 8192,
-                 intentos: int = 3, maximo: int = 6000, espera: float = 1800) -> M:
-    """Respuesta que cumple un esquema pydantic. Reintenta mostrando el error al modelo."""
+                 intentos: int = 4, maximo: int = 6000, espera: float = 1800) -> M:
+    """Respuesta que cumple un esquema pydantic. Reintenta mostrando el error al modelo.
+
+    Cada intento fallido cambia algo para no repetir el mismo error: más espacio de contexto (una respuesta
+    vacía suele ser porque el pedido con imágenes no cabía), menos imágenes, otra temperatura. Si Ollama se
+    cae o se queda sin memoria, espera y vuelve a intentar."""
     nota = ""
     ultimo = None
     prompt, sistema = _con_experto(papel, prompt, sistema)
-    for _ in range(intentos):
+    imagenes = list(imagenes or [])
+    for intento in range(intentos):
         datos = {"model": nombre(papel), "prompt": prompt + nota, "system": sistema,
                  "stream": False, "think": False, "keep_alive": "10m",
                  "format": esquema.model_json_schema(),
@@ -182,18 +257,30 @@ def estructurado(prompt: str, esquema: Type[M], *, papel: str = "rapido", sistem
             datos["images"] = [_imagen(i) for i in imagenes]
         try:
             texto = _generar(datos, espera)
-        except (TimeoutError, OSError) as e:  # se colgó (suele ser un bucle repitiendo texto): otro intento
-            ultimo = e
-            temperatura = max(0.05, temperatura - 0.1) + 0.2
+        except Exception as e:
+            if not _pasajero(e):
+                raise
+            ultimo = e  # se colgó, se cayó o se quedó sin memoria: esperar y otro intento
+            time.sleep(ESPERA_REINTENTO_S * (intento + 1))
+            temperatura = min(0.8, temperatura + 0.1)
+            continue
+        if not texto.strip():
+            ultimo = ErrorIA("el modelo devolvió una respuesta vacía")
+            contexto = min(contexto * 2, 16384)
+            if len(imagenes) > 1:
+                imagenes = imagenes[-1:]
+            temperatura = min(0.8, temperatura + 0.2)
             continue
         try:
-            return esquema.model_validate_json(texto)
+            return esquema.model_validate_json(_solo_json(texto))
         except ValidationError as e:
             ultimo = e
             nota = ("\n\nTu respuesta anterior no cumplía el formato pedido. Error: "
                     f"{str(e)[:400]}\nResponde otra vez, solo con el JSON correcto.")
             temperatura = max(0.05, temperatura - 0.1)
-    raise ErrorIA(f"El modelo no devolvió un JSON válido: {ultimo}")
+            if intento >= 1:
+                contexto = min(contexto * 2, 16384)
+    raise ErrorIA(f"El modelo no devolvió un JSON válido después de {intentos} intentos: {str(ultimo)[:300]}")
 
 
 def vectores(textos: list[str]) -> list[list[float]]:

@@ -65,7 +65,7 @@ def _python() -> str:
 def _aviso(mensaje: str, progreso: float) -> None:
     if _ctl["parar"].is_set():
         raise _Cancelado()
-    _estado.update(mensaje=mensaje, progreso=round(progreso))
+    _estado.update(mensaje=mensaje, progreso=round(progreso, 2))
 
 
 def _pip(*args: str) -> tuple[int, str]:

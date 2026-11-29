@@ -114,15 +114,17 @@ def analizar(video: Path, carpeta: Path, tomas: list[dict], aviso=None) -> list[
             imagenes = [medio]
             if dur >= TOMA_LARGA_S:
                 imagenes.insert(0, _fotograma(video, t["inicio"] + dur * 0.2, fotos / f"toma_{t['n']:04d}_a.jpg"))
-            r = ia.estructurado(PEDIDO.format(ini=t["inicio"], fin=t["fin"]), Toma, papel="vision",
-                                sistema=SISTEMA, imagenes=imagenes, contexto=4096)
-            vista = json.loads(r.model_dump_json())
-            anterior = (huella, vista, t["n"])
+            try:
+                r = ia.estructurado(PEDIDO.format(ini=t["inicio"], fin=t["fin"]), Toma, papel="vision",
+                                    sistema=SISTEMA, imagenes=imagenes, contexto=6144, espera=300)
+                vista = json.loads(r.model_dump_json())
+                anterior = (huella, vista, t["n"])
+            except ia.ErrorIA:  # el modelo no pudo con esta toma: se anota en blanco y se sigue con la próxima
+                vista = dict(ia.vacio(Toma), sin_describir=True)
         hechas.append({"n": t["n"], **vista})
-        if i % 10 == 9 or i == len(tomas) - 1:
-            destino.write_text(json.dumps(hechas, ensure_ascii=False, indent=1), encoding="utf-8")
-            if aviso:
-                aviso("Mirando cada toma", 100 * (i + 1) / len(tomas))
+        destino.write_text(json.dumps(hechas, ensure_ascii=False), encoding="utf-8")  # cada toma queda guardada
+        if aviso:  # revisa la pausa en cada toma
+            aviso("Mirando cada toma", 100 * (i + 1) / len(tomas))
     ia.liberar("vision")
     return hechas
 

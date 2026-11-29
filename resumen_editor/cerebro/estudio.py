@@ -174,8 +174,11 @@ def _leer_y_sacar_reglas(aviso) -> list[dict]:
         if clave not in hecho:
             de_esta = []
             for trozo in _trozos(texto):
-                r = ia.estructurado(PEDIDO_REGLAS.format(fuente=nombre, texto=trozo), Reglas, papel="rapido",
-                                    sistema=SISTEMA_ESTUDIO, contexto=8192, maximo=3000)
+                try:
+                    r = ia.estructurado(PEDIDO_REGLAS.format(fuente=nombre, texto=trozo), Reglas, papel="rapido",
+                                        sistema=SISTEMA_ESTUDIO, contexto=8192, maximo=3000)
+                except ia.ErrorIA:  # un trozo que no pudo leer se salta; el resto de la fuente sigue
+                    continue
                 de_esta += [{**json.loads(x.model_dump_json()), "fuente": nombre} for x in r.reglas]
             hecho[clave] = de_esta
             _estado(leidas=hecho)
@@ -196,9 +199,13 @@ def _juntar(crudas: list[dict], aviso) -> dict:
             fuentes = sorted({r["fuente"] for r in rs})
             lista = "\n".join(f"- [{r['fuente']}] {r['regla']} (ej.: {r['ejemplo']}; cuándo: {r['cuando']})"
                               for r in rs)
-            j = ia.estructurado(PEDIDO_JUNTAR.format(tema=tema, reglas=lista[:10000]), Reglas, papel="rapido",
-                                sistema=SISTEMA_ESTUDIO, contexto=8192)
-            final[tema] = [{**json.loads(x.model_dump_json()), "fuente": f"{len(fuentes)} fuentes"} for x in j.reglas]
+            try:
+                j = ia.estructurado(PEDIDO_JUNTAR.format(tema=tema, reglas=lista[:10000]), Reglas, papel="rapido",
+                                    sistema=SISTEMA_ESTUDIO, contexto=8192)
+                final[tema] = [{**json.loads(x.model_dump_json()), "fuente": f"{len(fuentes)} fuentes"}
+                               for x in j.reglas]
+            except ia.ErrorIA:  # si no pudo resumirlas, se quedan las reglas sin juntar
+                final[tema] = rs
         aviso(f"Ordenando lo aprendido ({tema})", 50 + 15 * (k + 1) / len(por_tema))
     return final
 
@@ -265,7 +272,7 @@ def estudiar(aviso=None, forzar: bool = False) -> dict:
 
     def av(m, p):
         externo(m, p)
-        _estado(mensaje=m, progreso=round(p))
+        _estado(mensaje=m, progreso=round(p, 2))
     h = huella()
     if not forzar and _estado().get("huella") == h and REGLAS.exists():
         return estado()

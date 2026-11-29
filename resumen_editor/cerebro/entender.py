@@ -90,9 +90,12 @@ def mapa(carpeta: Path, pal: dict, ts: list[dict], vistas: list[dict], dur: floa
         lineas = _lineas(pal["tramos"], por_n, ts, a, b)
         if lineas:
             conocidos = "; ".join(f"{p['nombre']} ({p['aspecto']})" for p in personajes.values()) or "ninguno"
-            r = ia.estructurado(PEDIDO.format(a=a, b=b, lineas=lineas, conocidos=conocidos), Tramo,
-                                papel="escritor", sistema=SISTEMA, contexto=12288)
-            t = json.loads(r.model_dump_json())
+            try:
+                r = ia.estructurado(PEDIDO.format(a=a, b=b, lineas=lineas, conocidos=conocidos), Tramo,
+                                    papel="escritor", sistema=SISTEMA, contexto=12288)
+                t = json.loads(r.model_dump_json())
+            except ia.ErrorIA:  # un tramo que el modelo no pudo leer se deja vacío y se sigue
+                t = {"personajes": [], "hechos": [], "sin_respuesta": True}
             for p in t["personajes"]:
                 personajes.setdefault(p["nombre"].lower(), p)
         else:

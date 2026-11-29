@@ -20,6 +20,7 @@ import os
 import shutil
 import subprocess
 import threading
+import time
 import traceback
 from pathlib import Path
 
@@ -32,6 +33,10 @@ PROYECTOS = DATOS / "proyectos"
 AJUSTES = DATOS / "ajustes.json"
 os.environ.setdefault("RESUMEN_EDITOR_DATOS", str(DATOS))
 os.environ.setdefault("RESUMEN_EDITOR_MODELOS", str(DATOS / "modelos"))
+
+REINTENTOS = 3
+ESPERA_REINTENTO_S = 60
+
 
 class Cancelado(Exception):
     """Jhon pulsó «Detener»: el trabajo se corta en el siguiente punto seguro."""
@@ -127,7 +132,7 @@ class Proyecto:
     def _aviso(self, paso: str):
         def aviso(mensaje, progreso):
             self.revisar_parada()
-            self.guardar_estado(paso=paso, mensaje=mensaje, progreso=round(progreso))
+            self.guardar_estado(paso=paso, mensaje=mensaje, progreso=round(progreso, 2))
         return aviso
 
     # ---------- pasos ----------
@@ -171,7 +176,7 @@ class Proyecto:
                 continue
             self.revisar_parada()
             motor.generar(f, destino)
-            self.guardar_estado(progreso=round(100 * (i + 1) / len(frases)))
+            self.guardar_estado(progreso=round(100 * (i + 1) / len(frases), 2))
 
     def _elector(self):
         from .cerebro.cortes import Elector
@@ -199,7 +204,7 @@ class Proyecto:
                                      limp["logo"], tam, self.dir / "trabajo", fondo if fondo.exists() else None,
                                      elector=elector, mapache=ajustes()["mostrar_mapache"])
             partes.append(pieza)
-            self.guardar_estado(progreso=round(100 * (i + 1) / len(frases)))
+            self.guardar_estado(progreso=round(100 * (i + 1) / len(frases), 2))
         montaje.unir(partes, self.dir / "resumen.mp4")
         self.revisar()
         self.preparar_lotes(partes, frases)
@@ -328,8 +333,9 @@ class Proyecto:
         self._parar.clear()
 
         def trabajo():
-            try:
-                from .turno import turno
+            from .turno import turno
+
+            def hacer():
                 with turno(revisar=self.revisar_parada,
                            esperando=lambda: self.guardar_estado(
                                mensaje="Esperando su turno: la IA está ocupada con otra tarea. Empieza sola al terminar.",
@@ -342,6 +348,21 @@ class Proyecto:
                         self.escribir_guion()
                     self.generar_voz()
                     self.montar()
+            try:
+                for intento in range(REINTENTOS):  # si algo pasajero falla, sigue solo desde donde quedó
+                    try:
+                        hacer()
+                        break
+                    except Cancelado:
+                        raise
+                    except Exception as e:
+                        if intento == REINTENTOS - 1:
+                            raise
+                        for falta in range(ESPERA_REINTENTO_S, 0, -1):
+                            self.revisar_parada()
+                            self.guardar_estado(mensaje=f"Algo falló ({str(e)[:160]}). Lo reintento solo en {falta} s, "
+                                                        f"desde donde quedó (intento {intento + 2} de {REINTENTOS}).")
+                            time.sleep(1)
             except Cancelado:
                 if self.dir.exists():
                     self.guardar_estado(mensaje="En pausa. Lo hecho hasta aquí está guardado; «Reanudar» sigue desde ahí.",
