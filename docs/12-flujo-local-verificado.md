@@ -11,7 +11,7 @@ voz es provisional hasta aprobar una interpretación para el mapache.
 | --- | --- |
 | FFmpeg | Corta imagen sin audio original, compone y exporta. |
 | FFprobe | Comprueba pistas y duración antes de validar la salida. |
-| sherpa-onnx con Whisper | Transcribe referencias y mide los límites de voz para cortes. Si la señal no se reconoce con suficiente coincidencia, el registro indica estimación. |
+| sherpa-onnx con Whisper | Transcribe referencias. Con un modelo exportado con atención mide límites de palabras. El motor Piper aporta sus propios límites de segmento y el registro identifica el método usado. |
 | Ollama | Analiza referencias y redacta el guion en la PC. |
 | TransNet V2 | Detecta cortes en referencias y en proyectos que solo entregan un MP4. |
 | OpenCV y YuNet | Revisa caras en muestras antes de intentar colocar al mapache en una esquina superior. |
@@ -67,6 +67,8 @@ GitHub Actions ejecuta **Verificar Resumen Editor** en Windows y Linux sobre la 
 La prueba usa videos y audios de prueba generados localmente y comprueba la importación, los
 límites de corte, las exclusiones, la regeneración de una voz dañada, la conservación de un
 render previo y la entrega editable. Windows comprueba además el ejecutable de Rhubarb.
+Después de las pruebas, el trabajo **instalador** construye un ejecutable en Windows y lo
+guarda como `ResumenEditor-Instalador-Prueba` en la misma corrida de GitHub Actions.
 
 Para correr la misma batería desde un checkout con las dependencias del instalador y FFmpeg en
 el PATH:

@@ -55,3 +55,11 @@ jobs:
         run: python -m compileall -q resumen_editor pruebas
       - name: Probar importación, continuación y render
         run: python -m unittest -v pruebas.test_flujo_editor
+
+  instalador:
+    needs: piloto
+    permissions:
+      contents: write
+    uses: ./.github/workflows/instalador.yml
+    with:
+      solo_prueba: true
