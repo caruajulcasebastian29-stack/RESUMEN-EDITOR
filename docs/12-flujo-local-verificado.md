@@ -28,6 +28,8 @@ En **Nuevo resumen**, abre **Importar paquete de Resumen Labs**. Selecciona el M
 su plan de montaje JSON, el WAV provisional y el guion. Si tienes los cortes mudos ya unidos
 puedes seleccionarlos como un MP4. La app puede crear esa pista a partir de la imagen del resumen.
 El mapa de voz es opcional y se comprueba contra el identificador de voz del montaje.
+Si Labs entrega `montage-result.json`, selecciónalo para comprobar además que la revisión
+del plan es la que se usó al publicar el MP4.
 
 El plan aceptado es la estructura v1 de Labs a 30 fps, con `clips[].frameStart`, `frames`,
 `sourceStart`, `evidenceStart`, `evidenceEnd`, `text` y `paragraphId`. Si el JSON incluye
@@ -57,8 +59,8 @@ de edición aportan técnicas. Los clips usados como ejemplo no se insertan en l
 - Si cambias una exclusión o una frase, reanuda para que el resultado vuelva a representar la
   versión actual del proyecto. La última salida válida se conserva ante un error de render.
 - Usa **Exportar MP4, voz y línea editable**. Descomprime `linea-de-tiempo.zip` con toda su carpeta
-  `medios` y abre `montaje.otio` en Kdenlive. Las piezas visuales están cortadas por frase, con los
-  insertos y rótulos ya compuestos. La voz va en una pista separada. Los intervalos originales
+  `medios` y abre `montaje.otio` en Kdenlive. La línea conserva los límites de las tomas y los
+  insertos. El material visual tiene los efectos y rótulos ya compuestos. La voz va en una pista separada. Los intervalos originales
   se conservan en los metadatos de las piezas.
 
 ## Comprobaciones de código

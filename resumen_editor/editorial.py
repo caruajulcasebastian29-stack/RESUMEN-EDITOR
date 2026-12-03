@@ -25,10 +25,31 @@ def _rango(inicio, duracion):
                  duration=_tipo("RationalTime.1", value=duracion, rate=FPS))
 
 
-def _clip(nombre, url, cuadros, metadata):
-    return _tipo("Clip.1", name=nombre, metadata=metadata, source_range=_rango(0, cuadros), effects=[], markers=[],
+def _clip(nombre, url, cuadros, metadata, *, inicio=0, total=None):
+    return _tipo("Clip.1", name=nombre, metadata=metadata, source_range=_rango(inicio, cuadros), effects=[], markers=[],
                  media_reference=_tipo("ExternalReference.1", name="", metadata={}, target_url=url,
-                                       available_range=_rango(0, cuadros)))
+                                       available_range=_rango(0, total if total is not None else cuadros)))
+
+
+def _planos_editables(frase, archivo, meta, cuadros):
+    """Conserva los límites internos de las tomas sin duplicar cada archivo de imagen."""
+    bordes = {0, cuadros}
+    reloj = 0.0
+    for a, b in meta["trozos"][:-1]:
+        reloj += b - a
+        corte = round(reloj * FPS)
+        if 0 < corte < cuadros:
+            bordes.add(corte)
+    inserto = meta.get("intervalo_mapache")
+    if inserto:
+        bordes.update(c for t in inserto if 0 < (c := round(t * FPS)) < cuadros)
+    ordenados = sorted(bordes)
+    return [
+        _clip(frase.hablado, f"medios/{archivo}", b - a,
+              {"frase": frase.id, "cortes_origen": meta["trozos"], "mapache": meta.get("mapache")},
+              inicio=a, total=cuadros)
+        for a, b in zip(ordenados, ordenados[1:])
+    ]
 
 
 def _pista(nombre, clase, clips):
@@ -74,8 +95,7 @@ def exportar(p, avisar, parar):
             subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-i", str(voz), "-map", "0:a:0",
                             "-af", f"aresample={MUESTRAS},apad=whole_len={muestras},atrim=end_sample={muestras}",
                             "-ac", "1", "-c:a", "pcm_s16le", str(sonido)], check=True, capture_output=True)
-            imagenes.append(_clip(frase.hablado, f"medios/{archivo}", cuadros,
-                                  {"frase": frase.id, "cortes_origen": meta["trozos"], "mapache": meta.get("mapache")}))
+            imagenes.extend(_planos_editables(frase, archivo, meta, cuadros))
             pistas_voz.append(sonido)
             cuadros_total += cuadros
             avisar("Preparando clips editables y voz…", (i + 1) / len(frases) * 80)

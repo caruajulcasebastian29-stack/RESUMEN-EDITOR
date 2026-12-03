@@ -76,9 +76,17 @@ def _numero(valor) -> float:
 
 
 def plano(mapa: dict, duracion: float) -> dict:
+    if not isinstance(mapa, dict):
+        raise ValueError("El mapa de Labs debe ser un objeto JSON.")
     plan = mapa.get("plan", mapa)
     if not isinstance(plan, dict) or plan.get("version") != 1 or not isinstance(plan.get("clips"), list):
         raise ValueError("El JSON debe contener un plan de montaje v1 de Resumen Labs.")
+    resultado = mapa.get("result")
+    if resultado is not None:
+        if (not isinstance(resultado, dict) or not plan.get("revision")
+                or resultado.get("planRevision") != plan["revision"]
+                or resultado.get("voiceRunId") != plan.get("voiceRunId")):
+            raise ValueError("El MP4 publicado en Labs pertenece a otra revisión del montaje o de la voz.")
     clips = []
     cuadro = 0
     for x in plan["clips"]:
@@ -104,15 +112,22 @@ def plano(mapa: dict, duracion: float) -> dict:
     if not clips or plan.get("totalFrames", cuadro) != cuadro or abs(cuadro / FPS_LABS - duracion) > 0.12:
         raise ValueError("El mapa de Labs y el MP4 tienen duraciones diferentes. Selecciona la misma revisión.")
     return {"version": 1, "revision": plan.get("revision"), "voz_revision": plan.get("voiceRunId"),
+            "publicacion": resultado.get("runId") if resultado else None,
             "duracion": cuadro / FPS_LABS, "clips": clips}
 
 
-def importar(proyecto, mapa: Path, voz: Path, guion: Path, cortes: Path | None = None, voz_mapa: Path | None = None):
+def importar(proyecto, mapa: Path, voz: Path, guion: Path, cortes: Path | None = None, voz_mapa: Path | None = None,
+             resultado: Path | None = None):
     """Las entradas son copias de la subida; el proyecto tiene nombres de archivo propios."""
     p = proyecto
     datos = archivos.medios(p.origen)
     duracion = archivos.duracion_pista(datos, "video")
-    plan = plano(json.loads(mapa.read_text(encoding="utf-8-sig")), duracion)
+    contenido = json.loads(mapa.read_text(encoding="utf-8-sig"))
+    plan = plano(contenido, duracion)
+    if resultado:
+        publicado = json.loads(resultado.read_text(encoding="utf-8-sig"))
+        plan = plano({"plan": contenido.get("plan", contenido), "result": publicado}, duracion)
+        shutil.copy2(resultado, p.dir / "resultado-original-labs.json")
     original = archivos.medios(voz)
     if abs(archivos.duracion_pista(original, "audio") - plan["duracion"]) > 0.12:
         raise ValueError("El WAV provisional y el mapa tienen duraciones diferentes.")

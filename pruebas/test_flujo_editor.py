@@ -109,6 +109,8 @@ class Editor(unittest.TestCase):
         incorrecto["clips"][0]["frameStart"] = 2
         with self.assertRaisesRegex(ValueError, "hueco"):
             laboratorio.plano(incorrecto, 6)
+        with self.assertRaisesRegex(ValueError, "otra revisión"):
+            laboratorio.plano({"plan": self.plan(), "result": {"planRevision": "vieja", "voiceRunId": "v1"}}, 6)
 
     def test_ventana_y_api_de_labs(self):
         from resumen_editor.servidor import app
@@ -206,6 +208,15 @@ class Editor(unittest.TestCase):
         wav = narrador.generar(frase, self.dir / "voz-piper.wav")
         self.assertGreater(archivos.duracion_pista(archivos.medios(wav), "audio"), 1)
         archivos.decodificar(wav, "0:a:0")
+
+    def test_linea_conserva_cortes_e_inserto(self):
+        from resumen_editor.editorial import _planos_editables
+        frase, _ = interpretar(1, "Prueba.", (0, 5), False)
+        planos = _planos_editables(frase, "frase.mp4",
+                                  {"trozos": [(10.0, 11.0), (20.0, 23.0)],
+                                   "intervalo_mapache": [2, 3], "mapache": "plano"}, 120)
+        self.assertEqual([p["source_range"]["start_time"]["value"] for p in planos], [0, 30, 60, 90])
+        self.assertEqual(sum(p["source_range"]["duration"]["value"] for p in planos), 120)
 
 
 if __name__ == "__main__":

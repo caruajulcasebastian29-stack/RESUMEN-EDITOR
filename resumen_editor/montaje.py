@@ -189,6 +189,7 @@ def montar_frase(f: Frase, voz: Path, video: Path, cortes, excluidos, logo, tama
             poner(ruta, 0, cfg[tipo]["duracion_s"], True)
     modo_mapache = None
     aviso_mapache = None
+    intervalo_mapache = None
     if f.gesto and mapache:
         # Plano completo del mapache reaccionando, en el remate de la frase (como los canales de
         # referencia: 1 a 3 s). La boca se sincroniza con el trozo de voz que cae en ese plano.
@@ -216,6 +217,7 @@ def montar_frase(f: Frase, voz: Path, video: Path, cortes, excluidos, logo, tama
             filtros.append(f"{etiqueta}[{k}:v]overlay={esquina}:eof_action=pass:enable='between(t,{ini:.3f},{dur_voz:.3f})'[c{k}]")
             etiqueta = f"[c{k}]"
             modo_mapache = "plano" if plano else "esquina"
+            intervalo_mapache = [ini, dur_voz]
 
     salida = trabajo / f"frase_{f.id:03d}.mp4"
     n_audio = 1 + entradas.count("-i")
@@ -228,7 +230,7 @@ def montar_frase(f: Frase, voz: Path, video: Path, cortes, excluidos, logo, tama
         archivos.verificar_av(pendiente, dur)
     registro = {"dur": dur, "trozos": trozos, "firma": firma, "sha256": archivos.huella(salida),
                 "usadas": sorted(elector.usadas) if elector else [], "azar": elector.azar.getstate()[1] if elector else [],
-                "mapache": modo_mapache, "aviso_mapache": aviso_mapache,
+                "mapache": modo_mapache, "aviso_mapache": aviso_mapache, "intervalo_mapache": intervalo_mapache,
                 "tiempos_voz": tiempos or limites, "metodo_tiempos": metodo}
     archivos.guardar_json(trabajo / f"frase_{f.id:03d}.json", registro)
     return salida

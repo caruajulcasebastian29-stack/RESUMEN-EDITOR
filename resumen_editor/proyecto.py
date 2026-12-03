@@ -226,7 +226,7 @@ class Proyecto:
         paquete = self.leer("paquete-labs.json")
         fuente = self.dir / "cortes-mudos.mp4" if paquete else self.origen
         fondo = fondo if not paquete and fondo.exists() else None
-        firma_global = {"version": 1, "limpieza": limp, "tamano": list(tam), "mapache": opciones["mostrar_mapache"],
+        firma_global = {"version": 2, "limpieza": limp, "tamano": list(tam), "mapache": opciones["mostrar_mapache"],
                         "origen": archivos.huella(fuente), "fondo": archivos.huella(fondo) if fondo else None,
                         "tomas": archivos.huella(self.analisis / "tomas.json"),
                         "diagnostico": archivos.huella(self.analisis / "diagnostico.json"), "manual": manual()}

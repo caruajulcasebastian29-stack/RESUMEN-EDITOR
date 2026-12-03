@@ -106,6 +106,7 @@
           <label>Guion <input type="file" name="guion" accept=".txt,.json,.md" required></label>
           <label>Cortes mudos unidos en un MP4 (opcional) <input type="file" name="cortes" accept=".mp4"></label>
           <label>Mapa de voz (opcional) <input type="file" name="mapa_voz" accept=".json"></label>
+          <label>Resultado publicado por Labs (opcional) <input type="file" name="resultado" accept=".json"></label>
           <button class="principal" type="submit">Importar y revisar</button>
           <div class="barra oculto" id="barra-subida-labs"><i></i></div>
           <button id="btn-cancelar-subida-labs" type="button" class="oculto chico">Cancelar</button>
@@ -764,7 +765,7 @@ $("#soltar-ref").addEventListener("drop", e => subirReferencias(e.dataTransfer.f
 $("#form-labs").onsubmit = e => {
   e.preventDefault();
   const formulario = e.currentTarget, datos = new FormData(formulario);
-  for (const nombre of ["cortes", "mapa_voz"]) if (!datos.get(nombre)?.size) datos.delete(nombre);
+  for (const nombre of ["cortes", "mapa_voz", "resultado"]) if (!datos.get(nombre)?.size) datos.delete(nombre);
   subirCon("/api/proyectos/labs", datos, "#barra-subida-labs", "#btn-cancelar-subida-labs", (ok, r) => {
     if (ok && r.nombre) { formulario.reset(); abrir(r.nombre); }
   });

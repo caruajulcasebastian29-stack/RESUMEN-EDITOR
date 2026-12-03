@@ -85,13 +85,14 @@ def _guardar_subida(carpeta: Path, archivo: UploadFile, nombre: str) -> Path:
 @app.post("/api/proyectos/labs")
 def nuevo_labs(video: UploadFile = File(...), mapa: UploadFile = File(...), voz: UploadFile = File(...),
                guion: UploadFile = File(...), cortes: UploadFile | None = File(None),
-               mapa_voz: UploadFile | None = File(None)):
+               mapa_voz: UploadFile | None = File(None), resultado: UploadFile | None = File(None)):
     P.DATOS.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=P.DATOS) as carpeta:
         carpeta = Path(carpeta)
         video_local = _guardar_subida(carpeta, video, "video")
         datos = [_guardar_subida(carpeta, archivo, campo) if archivo else None for campo, archivo in
-                 (("mapa", mapa), ("voz", voz), ("guion", guion), ("cortes", cortes), ("mapa-voz", mapa_voz))]
+                 (("mapa", mapa), ("voz", voz), ("guion", guion), ("cortes", cortes), ("mapa-voz", mapa_voz),
+                  ("resultado", resultado))]
         p = P.Proyecto.crear(video_local, _nombre_subida(video), mover=True)
         try:
             laboratorio.importar(p, *datos)

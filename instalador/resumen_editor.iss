@@ -7,6 +7,10 @@
   #define Version "0.1.0"
 #endif
 
+#ifndef Compresion
+#define Compresion "lzma2/ultra64"
+#endif
+
 [Setup]
 AppId={{8C1B2E57-4E8B-4C55-9A2C-5E1D2B7F0A11}
 AppName={#Nombre}
@@ -17,7 +21,7 @@ DefaultGroupName={#Nombre}
 PrivilegesRequired=lowest
 OutputDir=..\dist
 OutputBaseFilename=ResumenEditor-Instalador
-Compression=lzma2/ultra64
+Compression={#Compresion}
 SolidCompression=yes
 DiskSpanning=no
 WizardStyle=modern
