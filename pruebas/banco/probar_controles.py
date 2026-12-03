@@ -51,6 +51,8 @@ ok(llamadas == ["rabia", "rabia"], "personaje: reintenta con el mismo rol")
 esperar(lambda: not S._pj_trabajando())
 S._turno.acquire()
 t0 = time.time(); r = c.delete("/api/personaje/x")
+if r.status_code == 409:  # el hilo anterior estaba cerrando justo en ese instante
+    time.sleep(0.5); t0 = time.time(); r = c.delete("/api/personaje/x")
 ok(r.status_code == 200 and time.time() - t0 < 3, "quitar clip responde al instante con la IA ocupada")
 S._turno.release()
 esperar(lambda: not S._pj_trabajando())

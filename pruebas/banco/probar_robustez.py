@@ -65,6 +65,29 @@ except ia.ErrorIA as e:
 v = ia.vacio(imagen.Toma)
 ok(v["tipo"] == "otro" and v["personajes"] == [] and imagen.Toma.model_validate(v), "vacio(): respuesta en blanco válida")
 
+# 7b. un modelo que se queda pensando hasta el límite: se cambia solo a otro de visión instalado
+import importlib
+nombre_real = importlib.reload(importlib.import_module("resumen_editor.cerebro.ia")).nombre
+from resumen_editor.cerebro import ia as ia2
+ia2.ESPERA_REINTENTO_S = 0
+ia2.instalados = lambda: ["qwen3-vl:4b", "qwen2.5vl:3b"]
+ia2.MODELOS["vision"] = "qwen3-vl:4b"
+modelos_usados = []
+def _post2(ruta, datos, espera=1800):
+    modelos_usados.append(datos["model"])
+    if datos["model"] == "qwen3-vl:4b":
+        return {"response": "", "thinking": "<think>Okay, let's see...", "done_reason": "length"}
+    return {"response": json.dumps(toma_buena), "done_reason": "stop"}
+ia2._post = _post2
+r = ia2.estructurado("p", imagen.Toma, papel="vision", imagenes=[img])
+ok(r.descripcion == "un hombre corre" and modelos_usados == ["qwen3-vl:4b", "qwen2.5vl:3b"],
+   f"modelo que piensa sin responder: cambia solo a otro ({modelos_usados})")
+ok(ia2.nombre("vision") == "qwen2.5vl:3b", "y sigue usando el que sí responde")
+importlib.reload(ia2); ia = ia2
+ia.ESPERA_REINTENTO_S = 0
+ok(ia.MODELOS["vision"] == "qwen2.5vl:3b", "el modelo de visión por defecto ya no es uno que piensa")
+imagen.ia = ia
+
 # 8. mirar cada toma: una toma que falla no tumba el estudio, y se revisa la pausa en cada toma
 car = Path(sys.argv[2]) / "ref"; car.mkdir()
 imagen._fotograma = lambda video, t, destino: img
@@ -90,6 +113,11 @@ try:
 except Pausa:
     pass
 ok(len(json.loads((car2 / "imagen.json").read_text())) == 5, "al pausar, lo mirado queda guardado")
+
+# 8b. al reanudar, las tomas que quedaron en blanco se vuelven a mirar
+llamadas["n"] = 100  # ya no falla
+hechas2 = imagen.analizar(Path("v.mp4"), car, tomas, aviso=lambda m, p: None)
+ok(not any(h.get("sin_describir") for h in hechas2) and len(hechas2) == 12, "al reanudar, rehace las tomas en blanco")
 
 # 9. el estudio de un video se reintenta solo si algo falla
 S.ESPERA_REINTENTO_S = 1
@@ -131,7 +159,7 @@ ok(cuenta["n"] == 2 and not pr.estado().get("error"), "proyecto: se reintenta so
 
 # 11. la ventana tiene los porcentajes
 html = (raiz / "interfaz" / "index.html").read_text(encoding="utf-8")
-ok("toFixed(2)" in html and "etiquetarBarras" in html, "ventana: porcentaje con dos decimales junto a cada barra")
+ok("toFixed(2)" in html and "fila-barra" in html, "ventana: porcentaje con dos decimales al final de cada barra")
 
 print(f"== fallos: {len(fallos)}", flush=True)
 os._exit(1 if fallos else 0)

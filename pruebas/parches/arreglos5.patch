@@ -1,0 +1,134 @@
+diff --git a/interfaz/index.html b/interfaz/index.html
+index 534c1aa..18b206c 100644
+--- a/interfaz/index.html
++++ b/interfaz/index.html
+@@ -72,3 +72,5 @@
+                     border-radius:10px; padding:12px 14px; font-size:13px; z-index:50; box-shadow:0 6px 24px #0008; }
+-  .pct { display:block; text-align:right; font-size:12px; color:var(--amarillo); margin-top:3px;
++  .fila-barra { display:flex; align-items:center; gap:10px; margin-top:10px; }
++  .fila-barra .barra { flex:1; margin-top:0; }
++  .pct { min-width:70px; text-align:right; font-size:13px; font-weight:600; color:var(--amarillo);
+          font-variant-numeric:tabular-nums; }
+@@ -737,7 +739,12 @@ function etiquetarBarras() {
+   document.querySelectorAll(".barra").forEach(b => {
+-    let e = b.nextElementSibling;
+-    if (!e || !e.classList.contains("pct")) { e = document.createElement("span"); e.className = "pct"; b.after(e); }
+-    const i = b.querySelector("i"), v = parseFloat(i && i.style.width) || 0;
+-    const oculta = b.classList.contains("oculto") || b.offsetParent === null;
+-    const t = oculta ? "" : v.toFixed(2) + " %";
++    let fila = b.parentElement, e;
++    if (!fila.classList.contains("fila-barra")) {  // la barra y su porcentaje van en la misma línea
++      fila = document.createElement("div"); fila.className = "fila-barra";
++      b.before(fila); fila.appendChild(b);
++      e = document.createElement("span"); e.className = "pct"; fila.appendChild(e);
++    } else e = fila.querySelector(".pct");
++    const oculta = b.classList.contains("oculto");
++    if (fila.style.display !== (oculta ? "none" : "")) fila.style.display = oculta ? "none" : "";
++    const i = b.querySelector("i"), v = Math.min(100, parseFloat(i && i.style.width) || 0);
++    const t = v.toFixed(2) + " %";
+     if (e.textContent !== t) e.textContent = t;  // solo si cambió (si no, se vigilaría a sí mismo sin fin)
+diff --git a/resumen_editor/cerebro/ia.py b/resumen_editor/cerebro/ia.py
+index 9c6e4ef..89e0ac5 100644
+--- a/resumen_editor/cerebro/ia.py
++++ b/resumen_editor/cerebro/ia.py
+@@ -28,3 +28,5 @@ if not URL.startswith("http"):
+ MODELOS = {
+-    "vision": os.environ.get("RE_MODELO_VISION", "qwen3-vl:4b"),
++    # qwen2.5vl:3b responde directo (unos 3-4 s por toma en una RTX 3050). El qwen3-vl:4b que se usaba antes es la
++    # versión que «piensa»: se ponía a razonar hasta agotar el límite y devolvía la respuesta vacía.
++    "vision": os.environ.get("RE_MODELO_VISION", "qwen2.5vl:3b"),
+     "rapido": os.environ.get("RE_MODELO_RAPIDO", "qwen3:4b-instruct"),
+@@ -36,2 +38,8 @@ MODELOS = {
+ 
++# Si el modelo de un papel resulta ser de los que se quedan pensando sin responder, se usa el siguiente instalado.
++ALTERNATIVAS = {"vision": ["qwen2.5vl:3b", "qwen3-vl:4b-instruct", "qwen2.5vl:7b"],
++                "rapido": ["qwen3:4b-instruct", "qwen2.5:7b"]}
++_piensa: set[str] = set()   # modelos que, en esta sesión, devolvieron vacío por quedarse pensando
++_ultima: dict = {}          # la última respuesta completa de Ollama (para saber por qué vino vacía)
++
+ M = TypeVar("M", bound=BaseModel)
+@@ -104,3 +112,12 @@ def nombre(papel: str) -> str:
+         return MODELOS["experto"] if _hay_experto[0] else MODELOS["rapido"]
+-    return MODELOS[papel]
++    elegido = MODELOS[papel]
++    if elegido in _piensa:  # este se queda pensando: se usa otro que esté instalado
++        try:
++            hay = set(instalados())
++        except Exception:
++            hay = set()
++        for alt in ALTERNATIVAS.get(papel, []):
++            if alt not in _piensa and (alt in hay or alt + ":latest" in hay):
++                return alt
++    return elegido
+ 
+@@ -156,4 +173,6 @@ def _generar(datos: dict, espera: float = 1800) -> str:
+         r = _post("/api/generate", datos, espera)
++    _ultima.clear()
++    _ultima.update({k: v for k, v in r.items() if k in ("thinking", "done_reason", "eval_count")}, model=datos.get("model"))
+     texto = _limpiar(r.get("response") or "")
+-    if not texto and r.get("thinking"):
++    if not texto and r.get("thinking") and r.get("done_reason") != "length":
+         texto = _limpiar(r["thinking"])
+@@ -268,2 +287,5 @@ def estructurado(prompt: str, esquema: Type[M], *, papel: str = "rapido", sistem
+             ultimo = ErrorIA("el modelo devolvió una respuesta vacía")
++            if _ultima.get("thinking") and _ultima.get("done_reason") == "length":
++                # se gastó todo pensando: repetir igual no sirve; se marca y el próximo intento usa otro modelo
++                _piensa.add(_ultima.get("model") or datos["model"])
+             contexto = min(contexto * 2, 16384)
+diff --git a/resumen_editor/cerebro/imagen.py b/resumen_editor/cerebro/imagen.py
+index ec5199a..7cb89ab 100644
+--- a/resumen_editor/cerebro/imagen.py
++++ b/resumen_editor/cerebro/imagen.py
+@@ -100,3 +100,5 @@ def analizar(video: Path, carpeta: Path, tomas: list[dict], aviso=None) -> list[
+     hechas: list[dict] = json.loads(destino.read_text(encoding="utf-8")) if destino.exists() else []
+-    if len(hechas) >= len(tomas):
++    # tomas que antes quedaron en blanco (el modelo no respondió): se vuelven a mirar una vez
++    en_blanco = [k for k, h in enumerate(hechas) if h.get("sin_describir") and not h.get("reintentada")]
++    if len(hechas) >= len(tomas) and not en_blanco:
+         return hechas
+@@ -105,4 +107,5 @@ def analizar(video: Path, carpeta: Path, tomas: list[dict], aviso=None) -> list[
+     anterior = None
+-    for i in range(len(hechas), len(tomas)):
+-        t = tomas[i]
++
++    def describir(t: dict):
++        nonlocal anterior
+         dur = t["fin"] - t["inicio"]
+@@ -111,15 +114,24 @@ def analizar(video: Path, carpeta: Path, tomas: list[dict], aviso=None) -> list[
+         if anterior is not None and int((huella != anterior[0]).sum()) <= PARECIDO:
+-            vista = dict(anterior[1], repetida_de=anterior[2])
+-        else:
+-            imagenes = [medio]
+-            if dur >= TOMA_LARGA_S:
+-                imagenes.insert(0, _fotograma(video, t["inicio"] + dur * 0.2, fotos / f"toma_{t['n']:04d}_a.jpg"))
+-            try:
+-                r = ia.estructurado(PEDIDO.format(ini=t["inicio"], fin=t["fin"]), Toma, papel="vision",
+-                                    sistema=SISTEMA, imagenes=imagenes, contexto=6144, espera=300)
+-                vista = json.loads(r.model_dump_json())
+-                anterior = (huella, vista, t["n"])
+-            except ia.ErrorIA:  # el modelo no pudo con esta toma: se anota en blanco y se sigue con la próxima
+-                vista = dict(ia.vacio(Toma), sin_describir=True)
+-        hechas.append({"n": t["n"], **vista})
++            return dict(anterior[1], repetida_de=anterior[2])
++        imagenes = [medio]
++        if dur >= TOMA_LARGA_S:
++            imagenes.insert(0, _fotograma(video, t["inicio"] + dur * 0.2, fotos / f"toma_{t['n']:04d}_a.jpg"))
++        try:
++            r = ia.estructurado(PEDIDO.format(ini=t["inicio"], fin=t["fin"]), Toma, papel="vision",
++                                sistema=SISTEMA, imagenes=imagenes, contexto=6144, espera=300)
++        except ia.ErrorIA:  # el modelo no pudo con esta toma: se anota en blanco y se sigue con la próxima
++            return dict(ia.vacio(Toma), sin_describir=True)
++        vista = json.loads(r.model_dump_json())
++        anterior = (huella, vista, t["n"])
++        return vista
++
++    for k in en_blanco:
++        vista = describir(tomas[k])
++        hechas[k] = {"n": tomas[k]["n"], **vista, **({"reintentada": True} if vista.get("sin_describir") else {})}
++        destino.write_text(json.dumps(hechas, ensure_ascii=False), encoding="utf-8")
++        if aviso:
++            aviso("Volviendo a mirar las tomas que quedaron en blanco", 100 * len(hechas) / len(tomas))
++    anterior = None
++    for i in range(len(hechas), len(tomas)):
++        hechas.append({"n": tomas[i]["n"], **describir(tomas[i])})
+         destino.write_text(json.dumps(hechas, ensure_ascii=False), encoding="utf-8")  # cada toma queda guardada
