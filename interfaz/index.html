@@ -237,6 +237,7 @@
     </div>
     <div class="panel oculto" id="panel-guion">
       <h2>Guion del mapache</h2>
+      <p>Acorta o corrige una frase si su voz excede el material disponible.</p>
       <div id="guion"></div>
     </div>
   </section>
@@ -264,7 +265,7 @@
     <label>Clave de Gemini (Google AI Studio, gratis)</label>
     <input name="clave_gemini" id="clave" placeholder="Pega aquí tu clave">
     <label>Voz (provisional hasta definir la del mapache)</label>
-    <select name="motor_voz"><option value="generica">Voz neuronal genérica (necesita internet)</option><option value="gemini">Gemini TTS (necesita clave)</option><option value="prueba">Voz de prueba sin internet</option></select>
+    <select name="motor_voz"><option value="piper">Piper local · voz provisional (descarga inicial)</option><option value="generica">Voz neuronal genérica (necesita internet)</option><option value="gemini">Gemini TTS (necesita clave)</option><option value="prueba">Voz de prueba sin internet</option></select>
     <label>Acento de la voz genérica</label>
     <select name="acento"><option value="peru">Peruano</option><option value="panama">Panameño</option><option value="mexico">Mexicano</option></select>
     <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="mostrar_mapache" value="true" style="width:auto"> Mostrar al mapache (poses animadas en 2D)</label>
@@ -617,6 +618,17 @@ async function refrescar() {
     $("#pelicula").innerHTML = p ? `<div class="frase"><b>${esc(p.titulo_probable || "Película")}</b> · ${esc(p.genero)}<br>${esc(p.premisa)}</div>` : "";
     const g = d.diagnostico;
     $("#diagnostico").innerHTML = g ? `<div class="frase">Corrige: ${Object.entries(g.cuenta || {}).map(([k,v])=>`${v} ${NOMBRE_PROBLEMA[k]||esc(k)}`).join(" · ") || "no encontró fallas"}${g.ritmo && g.ritmo.lento ? ` · ritmo lento (${g.ritmo.actual} cortes/min contra ${g.ritmo.referencia})` : ""}</div>` : "";
+    const panelDiagnostico = $("#panel-diagnostico");
+    let reproductor = $("#origen-diagnostico");
+    if (!reproductor) {
+      reproductor = document.createElement("video");
+      reproductor.id = "origen-diagnostico";
+      reproductor.controls = true;
+      reproductor.preload = "metadata";
+      panelDiagnostico.append(reproductor);
+    }
+    const origen = "/api/proyectos/" + encodeURIComponent(actual) + "/archivo/origen.mp4";
+    if (reproductor.getAttribute("src") !== origen) reproductor.src = origen;
     if (g?.problemas?.length) {
       const grupo = document.createElement("details");
       const ver = document.createElement("summary");
@@ -625,6 +637,12 @@ async function refrescar() {
       for (const problema of g.problemas) {
         const nota = document.createElement("p");
         nota.textContent = mmss(problema.inicio) + "–" + mmss(problema.fin) + " · " + problema.detalle;
+        const verMomento = document.createElement("button");
+        verMomento.type = "button";
+        verMomento.className = "chico";
+        verMomento.textContent = "Ver momento";
+        verMomento.onclick = () => { reproductor.currentTime = problema.inicio; reproductor.play().catch(() => {}); };
+        nota.append(" ", verMomento);
         grupo.append(nota);
       }
       $("#diagnostico").append(grupo);
@@ -642,7 +660,44 @@ async function refrescar() {
   }
   if (d.guion) {
     $("#panel-guion").classList.remove("oculto");
-    $("#guion").innerHTML = d.guion.frases.map(f => `<div class="frase">${etiquetas(f.texto)}</div>`).join("");
+    const zona = $("#guion");
+    const version = JSON.stringify([actual, d.guion.frases, d.trabajando]);
+    if (zona.dataset.version !== version) {
+      zona.dataset.version = version;
+      const filas = d.guion.frases.map(f => {
+        const fila = document.createElement("div");
+        fila.className = "frase";
+        const titulo = document.createElement("span");
+        titulo.textContent = mmss(f.fuente[0]) + "–" + mmss(f.fuente[1]) + " · ";
+        const texto = document.createElement("span");
+        texto.innerHTML = etiquetas(f.texto);
+        fila.append(titulo, texto);
+        if (f.respuesta_tiempo !== undefined) {
+          const respuesta = document.createElement("small");
+          respuesta.textContent = " · Respuesta al gancho: " + mmss(f.respuesta_tiempo);
+          fila.append(respuesta);
+        }
+        const boton = document.createElement("button");
+        boton.type = "button";
+        boton.className = "chico";
+        boton.textContent = "Editar frase";
+        boton.disabled = d.trabajando;
+        boton.onclick = async () => {
+          const es = window.prompt("Edita la narración. Puedes conservar las marcas entre corchetes.", f.texto);
+          if (es === null || es === f.texto) return;
+          const datos = new FormData();
+          datos.append("texto", es);
+          const r = await fetch("/api/proyectos/" + encodeURIComponent(actual) + "/frases/" + f.id, {
+            method: "POST", body: datos
+          });
+          if (r.ok) refrescar();
+          else avisar(await detalle(r, "No se pudo guardar la frase."));
+        };
+        fila.append(" ", boton);
+        return fila;
+      });
+      zona.replaceChildren(...filas);
+    }
   }
   if (d.lotes && d.lotes.length) {
     $("#panel-lotes").classList.remove("oculto");

@@ -16,7 +16,8 @@ def proponer(carpeta, foco, tomas, vistas, narracion, duracion):
 
     gancho = narracion.get("gancho") or {}
     if gancho.get("frase") and not gancho.get("sin_respuesta"):
-        agregar("gancho", 0.0, min(30.0, duracion), gancho["frase"],
+        fin = min(max(0.0, gancho.get("segundos_hasta_la_historia") or 30.0), duracion)
+        agregar("gancho", 0.0, fin, gancho["frase"],
                 "Abrir con una pregunta o una anticipación respaldada por un plano y marcar dónde se responde.")
     momentos = [m for v in narracion.get("ventanas", []) for m in v.get("momentos", [])
                 if m.get("frase") and isinstance(m.get("inicio"), (int, float))]

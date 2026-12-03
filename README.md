@@ -5,6 +5,9 @@ reescribe y reedita con el estilo aprendido de videos de referencia, para que no
 
 **Canal base:** @AsíPaso.
 
+Para importar un paquete de Labs, estudiar referencias y abrir la exportación editable, consulta
+la [guía del flujo local en Windows](docs/12-flujo-local-verificado.md).
+
 ## Cómo trabajamos aquí
 
 Jhon no abre una terminal en ningún momento del proceso.

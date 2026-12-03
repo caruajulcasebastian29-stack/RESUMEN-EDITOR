@@ -9,6 +9,8 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from zipfile import ZipFile
 
+from fastapi.testclient import TestClient
+
 from resumen_editor import animacion, archivos, laboratorio, montaje, proyecto
 from resumen_editor.cerebro.cortes import Elector
 from resumen_editor.cerebro import modelos
@@ -107,6 +109,44 @@ class Editor(unittest.TestCase):
         incorrecto["clips"][0]["frameStart"] = 2
         with self.assertRaisesRegex(ValueError, "hueco"):
             laboratorio.plano(incorrecto, 6)
+
+    def test_ventana_y_api_de_labs(self):
+        from resumen_editor.servidor import app
+        cliente = TestClient(app)
+        self.assertIn('id="form-labs"', cliente.get("/").text)
+        voz = self.dir / "locucion.wav"
+        ffmpeg("-i", self.video, "-map", "0:a:0", "-c:a", "pcm_s16le", voz)
+        with self.video.open("rb") as archivo, voz.open("rb") as audio:
+            respuesta = cliente.post("/api/proyectos/labs", files={
+                "video": ("resumen.mp4", archivo, "video/mp4"),
+                "mapa": ("montage-plan.json", json.dumps(self.plan()), "application/json"),
+                "voz": ("locucion.wav", audio, "audio/wav"),
+                "guion": ("guion.txt", "Una frase.", "text/plain"),
+            })
+        self.assertEqual(respuesta.status_code, 200, respuesta.text)
+        estado = cliente.get("/api/proyectos/" + respuesta.json()["nombre"]).json()
+        self.assertEqual(estado["estado"]["paso"], "auditoria")
+        self.assertFalse(estado["trabajando"])
+
+    def test_aprobar_y_retirar_tecnica(self):
+        from resumen_editor.cerebro import aprender, conocimiento, reglas_referencia
+        from resumen_editor.servidor import app
+        fichas, manual = self.dir / "fichas", self.dir / "manual.json"
+        carpeta = fichas / "referencia-test"
+        archivos.guardar_json(carpeta / "referencia.json", {"archivo": "ejemplo", "foco": "gancho"})
+        archivos.guardar_json(carpeta / "ficha.json", {"archivo": "ejemplo"})
+        reglas_referencia.proponer(carpeta, "gancho", [], [], {
+            "gancho": {"frase": "¿De dónde salió la llave?", "segundos_hasta_la_historia": 5}
+        }, 60)
+        with patch.object(aprender, "FICHAS", fichas), patch.object(aprender, "MANUAL", manual):
+            self.assertEqual(aprender.actualizar_manual()["reglas_aprobadas"], [])
+            url = "/api/referencias/referencia-test/tecnicas/1"
+            cliente = TestClient(app)
+            self.assertEqual(cliente.post(url, data={"accion": "usar"}).status_code, 200)
+            aprobadas = json.loads(manual.read_text(encoding="utf-8"))["reglas_aprobadas"]
+            self.assertEqual(aprobadas[0]["archivo"], "ejemplo")
+            self.assertEqual(cliente.post(url, data={"accion": "descartar"}).status_code, 200)
+            self.assertEqual(json.loads(manual.read_text(encoding="utf-8"))["reglas_aprobadas"], [])
 
     @staticmethod
     def plan():

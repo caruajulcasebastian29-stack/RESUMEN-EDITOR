@@ -122,6 +122,26 @@ def continuar(nombre: str):
     return {"ok": True}
 
 
+@app.post("/api/proyectos/{nombre}/frases/{numero}")
+def editar_frase(nombre: str, numero: int, texto: str = Form(...)):
+    p = _p(nombre)
+    if p.trabajando or ((ex := _exportes.get(nombre)) and ex["hilo"].is_alive()):
+        raise HTTPException(409, "Pausa el trabajo antes de editar el guion.")
+    texto = texto.strip()
+    if not texto or len(texto) > 1200:
+        raise HTTPException(422, "Escribe entre 1 y 1200 caracteres para la frase.")
+    guion = p.leer("guion.json", {})
+    frase = next((f for f in guion.get("frases", []) if f["id"] == numero), None)
+    if frase is None:
+        raise HTTPException(404, "No se encontró esa frase.")
+    if texto != frase["texto"]:
+        frase["texto"] = texto
+        p.escribir("guion.json", guion)
+        p.guardar_estado(mensaje="Guion actualizado. Pulsa Reanudar para regenerar la voz y el montaje necesario.",
+                         montaje_pendiente=True, detenido=True, error=None)
+    return {"ok": True}
+
+
 @app.post("/api/proyectos/{nombre}/pausar")
 @app.post("/api/proyectos/{nombre}/detener")
 def detener(nombre: str):

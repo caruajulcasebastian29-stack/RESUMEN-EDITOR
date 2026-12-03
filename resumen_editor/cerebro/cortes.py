@@ -11,9 +11,9 @@ Reglas (de lo aprendido y de lo que Jhon rechazó en el primer montaje):
 """
 from __future__ import annotations
 
+import math
 import random
 import re
-import math
 
 MALOS = {"negro", "toma_repetida"}
 NO_PELICULA = {"pantalla_negra", "autopromocion", "tarjeta_texto", "otro"}
@@ -51,9 +51,6 @@ class Elector:
         self.azar = random.Random(semilla)
         self.excluidos = sorted((e["inicio"], e["fin"]) for e in excluidos)
 
-    def _suma(self, lista: list[dict]) -> float:
-        return sum(min(t["fin"] - t["inicio"], self.tope) for t in lista)
-
     def _candidatas(self, fuentes: list[tuple[float, float]], necesito: float) -> list[dict]:
         unidos = []
         for a, b in sorted(fuentes):
@@ -84,7 +81,7 @@ class Elector:
         return candidatas
 
     def elegir(self, fuentes: list[tuple[float, float]], texto: str, dur: float,
-               reservar: bool = True) -> list[tuple[float, float]]:
+               reservar: bool = True, tiempos=None) -> list[tuple[float, float]]:
         """reservar=False para el gancho: sus tomas pueden volver a salir cuando la historia llegue ahí."""
         n_ideal = max(1, round(dur / self.mediana))
         cand = self._candidatas(fuentes, dur)
@@ -96,7 +93,7 @@ class Elector:
             repartidas = [cand[int(i * paso + paso / 2)] for i in range(n_ideal)]
             if sum(t["fin"] - t["inicio"] for t in repartidas) >= dur:
                 cand = repartidas
-        fines = _tiempos_de_palabras(texto, dur)
+        fines = tiempos or _tiempos_de_palabras(texto, dur)
         cortes, t_prev = [], 0.0
         for k in range(1, len(cand)):
             objetivo = t_prev + (dur - t_prev) / (len(cand) - k + 1) * self.azar.uniform(0.75, 1.25)
@@ -108,7 +105,7 @@ class Elector:
         bordes = [0.0] + cortes + [dur]
         trozos: list[tuple[float, float]] = []
         usado = 0.0
-        for t, (a, b) in zip(cand, zip(bordes, bordes[1:])):
+        for t, b in zip(cand, bordes[1:]):
             if usado >= dur:
                 break
             largo = min(max(0.0, b - usado), dur - usado)

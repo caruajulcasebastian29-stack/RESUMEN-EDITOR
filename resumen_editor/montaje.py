@@ -149,9 +149,13 @@ def montar_frase(f: Frase, voz: Path, video: Path, cortes, excluidos, logo, tama
     trabajo.mkdir(parents=True, exist_ok=True)
     dur_voz = duracion_audio(voz)
     dur = round((dur_voz + (1.3 if f.pausa else 0.15)) * FPS) / FPS
+    tiempos = None
+    if elector and dur_voz > 1.5:
+        from .cerebro import tiempos_voz
+        tiempos = tiempos_voz.medir(voz, f.hablado, dur_voz)
     if elector is not None:
         fuentes = [tuple(x) for x in getattr(f, "fuentes", None) or [f.fuente]]
-        trozos = elector.elegir(fuentes, f.hablado, dur_voz, reservar=not getattr(f, "fuentes", None))
+        trozos = elector.elegir(fuentes, f.hablado, dur_voz, reservar=not getattr(f, "fuentes", None), tiempos=tiempos)
     else:
         trozos = elegir_planos(f.fuente, dur, cortes, excluidos)
     base = trabajo / f"base_{f.id:03d}.mp4"
@@ -222,7 +226,8 @@ def montar_frase(f: Frase, voz: Path, video: Path, cortes, excluidos, logo, tama
         archivos.verificar_av(pendiente, dur)
     registro = {"dur": dur, "trozos": trozos, "firma": firma, "sha256": archivos.huella(salida),
                 "usadas": sorted(elector.usadas) if elector else [], "azar": elector.azar.getstate()[1] if elector else [],
-                "mapache": modo_mapache, "aviso_mapache": aviso_mapache}
+                "mapache": modo_mapache, "aviso_mapache": aviso_mapache,
+                "tiempos_voz": tiempos, "metodo_tiempos": "whisper" if tiempos else "estimación"}
     archivos.guardar_json(trabajo / f"frase_{f.id:03d}.json", registro)
     return salida
 

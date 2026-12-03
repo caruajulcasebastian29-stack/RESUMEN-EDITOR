@@ -128,6 +128,12 @@ class Proyecto:
     def escribir(self, nombre: str, datos) -> None:
         archivos.guardar_json(self.dir / nombre, datos)
 
+    def _registro(self, nombre):
+        try:
+            return self.leer(nombre, {})
+        except (OSError, ValueError):
+            return {}  # un registro intermedio corrupto se regenera
+
     def estado(self) -> dict:
         return self.leer("estado.json", {"paso": "creado", "progreso": 0, "mensaje": ""})
 
@@ -189,7 +195,7 @@ class Proyecto:
             self.revisar_parada()
             registro = f"voz/{f.id:03d}.json"
             firma = {"texto": f.hablado, "emocion": f.emocion, "velocidad": f.velocidad, "motor": perfil}
-            cache = self.leer(registro, {})
+            cache = self._registro(registro)
             if (destino.is_file() and destino.stat().st_size > 44 and cache.get("firma") == firma
                     and cache.get("sha256") == archivos.huella(destino)):
                 continue
@@ -208,7 +214,7 @@ class Proyecto:
                         self.leer("entender/diagnostico.json", {}), manual(), excluidos=excluidos)
 
     def montar(self, solo: set[int] | None = None) -> None:
-        self.guardar_estado(paso="montaje", mensaje="Armando el video…", progreso=0)
+        self.guardar_estado(paso="montaje", mensaje="Armando el video…", progreso=0, montaje_pendiente=True)
         limp = self.leer("limpieza.json")
         excluidos = [x for x in limp["excluidos"] if not x.get("desmarcado")]
         fondo = self.dir / "fondo.wav"
@@ -232,7 +238,7 @@ class Proyecto:
             voz = self.dir / "voz" / f"{f.id:03d}.wav"
             firma = {"global": firma_global, "voz": archivos.huella(voz), "texto": f.texto,
                      "fuentes": f.fuentes or [list(f.fuente)], "emocion": f.emocion}
-            cache = self.leer(f"trabajo/{hecha.name}", {})
+            cache = self._registro(f"trabajo/{hecha.name}")
             if (not recalcular and pieza.is_file() and cache.get("firma") == firma
                     and cache.get("sha256") == archivos.huella(pieza) and not (solo and f.id in solo)):
                 elector.usadas.update(cache["usadas"])
@@ -313,6 +319,7 @@ class Proyecto:
                 siguiente_id += 1
             frases[idx[0]:idx[-1] + 1] = nuevas
         guion["frases"] = frases
+        self.guardar_estado(montaje_pendiente=True)
         self.escribir("guion.json", guion)
         self.generar_voz(solo=rehechos)
         self.montar(solo=rehechos)
@@ -410,7 +417,7 @@ class Proyecto:
                     try:
                         hacer()
                         break
-                    except Cancelado:
+                    except (Cancelado, ValueError):
                         raise
                     except Exception as e:
                         if intento == REINTENTOS - 1:
