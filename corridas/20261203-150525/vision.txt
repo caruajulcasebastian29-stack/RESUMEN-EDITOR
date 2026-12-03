@@ -1,0 +1,4 @@
+modelo de visión: qwen2.5vl:3b
+97.8 s (CPU del banco, sin tarjeta)
+[{"n": 0, "tipo": "pantalla_negra", "descripcion": "La imagen muestra una pantalla negra con un logotipo de la película 'The Matrix' en el centro, rodeado por colores brillantes y formas geométricas que dan paso a la escena principal.", "personajes": [], "emocion": "", "texto": "", "superpuesto": []}, {"n": 1, "tipo": "pantalla_negra", "descripcion": "La imagen muestra una pantalla negra con un logotipo de la película 'The Matrix' en el centro, rodeado por colores brillantes y formas geométricas que dan paso a la escena principal.", "personajes": [], "emocion": "", "texto": "", "superpuesto": 
+visión real: ok
