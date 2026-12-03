@@ -231,7 +231,7 @@ class Proyecto:
             for nombre in ("giro", "interpretacion", "reacciones", "set"):
                 recurso = animacion.RECURSOS / f"{nombre}.webp"
                 recursos_mapache[nombre] = archivos.huella(recurso) if recurso.is_file() else None
-        firma_global = {"version": 5, "limpieza": limp, "tamano": list(tam), "mapache": opciones["mostrar_mapache"],
+        firma_global = {"version": 6, "limpieza": limp, "tamano": list(tam), "mapache": opciones["mostrar_mapache"],
                         "recursos_mapache": recursos_mapache,
                         "origen": archivos.huella(fuente), "fondo": archivos.huella(fondo) if fondo else None,
                         "tomas": archivos.huella(self.analisis / "tomas.json"),

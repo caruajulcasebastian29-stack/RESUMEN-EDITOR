@@ -4,6 +4,7 @@ import os
 import shutil
 import subprocess
 import unittest
+import wave
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -246,6 +247,21 @@ class Editor(unittest.TestCase):
         esperado = cuadros * 25 / montaje.FPS
         self.assertAlmostEqual(archivos.duracion_pista(info, "video"), esperado, delta=0.015)
         self.assertAlmostEqual(archivos.duracion_pista(info, "audio"), esperado, delta=0.025)
+
+    def test_frase_corta_en_el_fotograma_200(self):
+        voz = self.dir / "voz-larga.wav"
+        ffmpeg("-f", "lavfi", "-i", "sine=frequency=660:duration=6.513197", voz)
+        f, _ = interpretar(1, "Esta frase reproduce el final fraccional.", (0, 7), False)
+        e = Elector([{"n": 1, "inicio": 0, "fin": 7}], [], {}, {})
+
+        def render_base(video, trozos, logo, tamano, destino):
+            ffmpeg("-f", "lavfi", "-i", "testsrc2=size=160x90:rate=30", "-frames:v", "197", destino)
+
+        with patch.object(montaje, "_render_base", side_effect=render_base):
+            pieza = montaje.montar_frase(f, voz, self.video, [], [], None, (160, 90), self.dir, elector=e)
+        self.assertEqual(montaje._cuadros(pieza), 200)
+        with wave.open(str(self.dir / "audio_001.wav"), "rb") as pista:
+            self.assertEqual(pista.getnframes(), 200 * 1470)
 
 
 if __name__ == "__main__":

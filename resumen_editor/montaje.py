@@ -108,7 +108,7 @@ def _tam_origen(video: Path) -> tuple[int, int]:
     return tamano(video)
 
 
-def _audio_frase(f: Frase, voz: Path, dur: float, trabajo: Path, fondo: Path | None, trozos) -> Path:
+def _audio_frase(f: Frase, voz: Path, muestras: int, trabajo: Path, fondo: Path | None, trozos) -> Path:
     """Voz + sonido de corte en la grosería + fondo del original (si se separó) bajo la voz."""
     cfg = estilo("montaje")
     salida = trabajo / f"audio_{f.id:03d}.wav"
@@ -123,7 +123,7 @@ def _audio_frase(f: Frase, voz: Path, dur: float, trabajo: Path, fondo: Path | N
         cadena.append(f"[1:a]adelay={ms}|{ms},aresample=44100,aformat=channel_layouts=mono")
     filtro = ";".join(f"{c}[a{i}]" for i, c in enumerate(cadena))
     filtro += f";{''.join(f'[a{i}]' for i in range(len(cadena)))}amix=inputs={len(cadena)}:normalize=0," \
-              f"apad=whole_dur={dur:.3f}[voz]"
+              f"apad=whole_len={muestras},atrim=end_sample={muestras}[voz]"
     final = "[voz]"
     if fondo is not None:
         k = len(entradas) // 2
@@ -135,7 +135,7 @@ def _audio_frase(f: Frase, voz: Path, dur: float, trabajo: Path, fondo: Path | N
                   f"volume={cfg['audio']['fondo_bajo_voz_db']}dB[fo];[voz][fo]amix=inputs=2:normalize=0:duration=first[s]"
         final = "[s]"
     subprocess.run(["ffmpeg", "-loglevel", "error", "-y", *entradas, "-filter_complex", filtro, "-map", final,
-                    "-t", f"{dur:.3f}", "-ac", "2", "-ar", "44100", str(salida)], check=True)
+                    "-ac", "2", "-ar", "44100", str(salida)], check=True)
     return salida
 
 
@@ -148,7 +148,8 @@ def montar_frase(f: Frase, voz: Path, video: Path, cortes, excluidos, logo, tama
     W, H = tamano
     trabajo.mkdir(parents=True, exist_ok=True)
     dur_voz = duracion_audio(voz)
-    dur = round((dur_voz + (1.3 if f.pausa else 0.15)) * FPS) / FPS
+    cuadros = round((dur_voz + (1.3 if f.pausa else 0.15)) * FPS)
+    dur = cuadros / FPS
     tiempos = None
     if elector and dur_voz > 1.5:
         from .cerebro import tiempos_voz
@@ -162,10 +163,11 @@ def montar_frase(f: Frase, voz: Path, video: Path, cortes, excluidos, logo, tama
         trozos = elegir_planos(f.fuente, dur, cortes, excluidos)
     base = trabajo / f"base_{f.id:03d}.mp4"
     _render_base(video, trozos, logo, tamano, base)
-    audio = _audio_frase(f, voz, dur, trabajo, fondo, trozos)
+    audio = _audio_frase(f, voz, cuadros * (44100 // FPS), trabajo, fondo, trozos)
 
     entradas = []
-    filtros = [f"[0:v]tpad=stop_mode=clone:stop_duration={dur - dur_voz + 0.08:.3f}[base]"]
+    faltantes = max(0, cuadros - _cuadros(base))
+    filtros = [f"[0:v]tpad=stop_mode=clone:stop={faltantes},trim=end_frame={cuadros}[base]"]
     etiqueta = "[base]"
 
     def poner(ruta: Path, inicio: float, fin: float, imagen: bool) -> None:
@@ -226,12 +228,12 @@ def montar_frase(f: Frase, voz: Path, video: Path, cortes, excluidos, logo, tama
     n_audio = 1 + entradas.count("-i")
     cmd = ["ffmpeg", "-loglevel", "error", "-y", "-i", str(base), *entradas, "-i", str(audio)]
     cmd += ["-filter_complex", ";".join(filtros), "-map", etiqueta]
-    cmd += ["-map", f"{n_audio}:a", "-t", f"{dur:.3f}", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+    cmd += ["-map", f"{n_audio}:a", "-frames:v", str(cuadros), "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
             "-pix_fmt", "yuv420p", "-r", str(FPS), "-c:a", "aac", "-b:a", "160k", "-ar", "44100", str(salida)]
     with archivos.temporal(salida) as pendiente:
         subprocess.run([*cmd[:-1], str(pendiente)], check=True)
         archivos.verificar_av(pendiente, dur)
-        if _cuadros(pendiente) != round(dur * FPS):
+        if _cuadros(pendiente) != cuadros:
             raise ValueError(f"La frase {f.id} no se pudo renderizar con todos sus cuadros.")
     registro = {"dur": dur, "trozos": trozos, "firma": firma, "sha256": archivos.huella(salida),
                 "pcm_sha256": archivos.huella(audio),
