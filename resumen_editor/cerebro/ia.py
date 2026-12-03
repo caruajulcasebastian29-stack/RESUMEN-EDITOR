@@ -26,13 +26,21 @@ if not URL.startswith("http"):
 
 # Modelos por defecto (se cambian en Ajustes). Elegidos para una RTX 3050 de 4 GB.
 MODELOS = {
-    "vision": os.environ.get("RE_MODELO_VISION", "qwen3-vl:4b"),
+    # qwen2.5vl:3b responde directo (unos 3-4 s por toma en una RTX 3050). El qwen3-vl:4b que se usaba antes es la
+    # versión que «piensa»: se ponía a razonar hasta agotar el límite y devolvía la respuesta vacía.
+    "vision": os.environ.get("RE_MODELO_VISION", "qwen2.5vl:3b"),
     "rapido": os.environ.get("RE_MODELO_RAPIDO", "qwen3:4b-instruct"),
     "escritor": os.environ.get("RE_MODELO_ESCRITOR", "qwen3.5:9b"),
     "embeddings": os.environ.get("RE_MODELO_EMBED", "embeddinggemma"),
     # modelo propio que crea la app después de estudiar el conocimiento del canal (ver estudio.py)
     "experto": os.environ.get("RE_MODELO_EXPERTO", "mapache-editor"),
 }
+
+# Si el modelo de un papel resulta ser de los que se quedan pensando sin responder, se usa el siguiente instalado.
+ALTERNATIVAS = {"vision": ["qwen2.5vl:3b", "qwen3-vl:4b-instruct", "qwen2.5vl:7b"],
+                "rapido": ["qwen3:4b-instruct", "qwen2.5:7b"]}
+_piensa: set[str] = set()   # modelos que, en esta sesión, devolvieron vacío por quedarse pensando
+_ultima: dict = {}          # la última respuesta completa de Ollama (para saber por qué vino vacía)
 
 M = TypeVar("M", bound=BaseModel)
 
@@ -102,7 +110,16 @@ def nombre(papel: str) -> str:
             except Exception:
                 return MODELOS["rapido"]
         return MODELOS["experto"] if _hay_experto[0] else MODELOS["rapido"]
-    return MODELOS[papel]
+    elegido = MODELOS[papel]
+    if elegido in _piensa:  # este se queda pensando: se usa otro que esté instalado
+        try:
+            hay = set(instalados())
+        except Exception:
+            hay = set()
+        for alt in ALTERNATIVAS.get(papel, []):
+            if alt not in _piensa and (alt in hay or alt + ":latest" in hay):
+                return alt
+    return elegido
 
 
 def crear_modelo(nuevo: str, base: str, sistema: str, temperatura: float = 0.4) -> None:
@@ -154,8 +171,10 @@ def _generar(datos: dict, espera: float = 1800) -> str:
             raise
         datos = {k: v for k, v in datos.items() if k != "think"}
         r = _post("/api/generate", datos, espera)
+    _ultima.clear()
+    _ultima.update({k: v for k, v in r.items() if k in ("thinking", "done_reason", "eval_count")}, model=datos.get("model"))
     texto = _limpiar(r.get("response") or "")
-    if not texto and r.get("thinking"):
+    if not texto and r.get("thinking") and r.get("done_reason") != "length":
         texto = _limpiar(r["thinking"])
     return texto
 
@@ -266,6 +285,9 @@ def estructurado(prompt: str, esquema: Type[M], *, papel: str = "rapido", sistem
             continue
         if not texto.strip():
             ultimo = ErrorIA("el modelo devolvió una respuesta vacía")
+            if _ultima.get("thinking") and _ultima.get("done_reason") == "length":
+                # se gastó todo pensando: repetir igual no sirve; se marca y el próximo intento usa otro modelo
+                _piensa.add(_ultima.get("model") or datos["model"])
             contexto = min(contexto * 2, 16384)
             if len(imagenes) > 1:
                 imagenes = imagenes[-1:]

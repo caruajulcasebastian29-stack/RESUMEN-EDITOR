@@ -98,30 +98,42 @@ def _huella(ruta: Path) -> np.ndarray:
 def analizar(video: Path, carpeta: Path, tomas: list[dict], aviso=None) -> list[dict]:
     destino = carpeta / "imagen.json"
     hechas: list[dict] = json.loads(destino.read_text(encoding="utf-8")) if destino.exists() else []
-    if len(hechas) >= len(tomas):
+    # tomas que antes quedaron en blanco (el modelo no respondió): se vuelven a mirar una vez
+    en_blanco = [k for k, h in enumerate(hechas) if h.get("sin_describir") and not h.get("reintentada")]
+    if len(hechas) >= len(tomas) and not en_blanco:
         return hechas
     fotos = carpeta / "fotogramas"
     fotos.mkdir(exist_ok=True)
     anterior = None
-    for i in range(len(hechas), len(tomas)):
-        t = tomas[i]
+
+    def describir(t: dict):
+        nonlocal anterior
         dur = t["fin"] - t["inicio"]
         medio = _fotograma(video, t["inicio"] + dur / 2, fotos / f"toma_{t['n']:04d}.jpg")
         huella = _huella(medio)
         if anterior is not None and int((huella != anterior[0]).sum()) <= PARECIDO:
-            vista = dict(anterior[1], repetida_de=anterior[2])
-        else:
-            imagenes = [medio]
-            if dur >= TOMA_LARGA_S:
-                imagenes.insert(0, _fotograma(video, t["inicio"] + dur * 0.2, fotos / f"toma_{t['n']:04d}_a.jpg"))
-            try:
-                r = ia.estructurado(PEDIDO.format(ini=t["inicio"], fin=t["fin"]), Toma, papel="vision",
-                                    sistema=SISTEMA, imagenes=imagenes, contexto=6144, espera=300)
-                vista = json.loads(r.model_dump_json())
-                anterior = (huella, vista, t["n"])
-            except ia.ErrorIA:  # el modelo no pudo con esta toma: se anota en blanco y se sigue con la próxima
-                vista = dict(ia.vacio(Toma), sin_describir=True)
-        hechas.append({"n": t["n"], **vista})
+            return dict(anterior[1], repetida_de=anterior[2])
+        imagenes = [medio]
+        if dur >= TOMA_LARGA_S:
+            imagenes.insert(0, _fotograma(video, t["inicio"] + dur * 0.2, fotos / f"toma_{t['n']:04d}_a.jpg"))
+        try:
+            r = ia.estructurado(PEDIDO.format(ini=t["inicio"], fin=t["fin"]), Toma, papel="vision",
+                                sistema=SISTEMA, imagenes=imagenes, contexto=6144, espera=300)
+        except ia.ErrorIA:  # el modelo no pudo con esta toma: se anota en blanco y se sigue con la próxima
+            return dict(ia.vacio(Toma), sin_describir=True)
+        vista = json.loads(r.model_dump_json())
+        anterior = (huella, vista, t["n"])
+        return vista
+
+    for k in en_blanco:
+        vista = describir(tomas[k])
+        hechas[k] = {"n": tomas[k]["n"], **vista, **({"reintentada": True} if vista.get("sin_describir") else {})}
+        destino.write_text(json.dumps(hechas, ensure_ascii=False), encoding="utf-8")
+        if aviso:
+            aviso("Volviendo a mirar las tomas que quedaron en blanco", 100 * len(hechas) / len(tomas))
+    anterior = None
+    for i in range(len(hechas), len(tomas)):
+        hechas.append({"n": tomas[i]["n"], **describir(tomas[i])})
         destino.write_text(json.dumps(hechas, ensure_ascii=False), encoding="utf-8")  # cada toma queda guardada
         if aviso:  # revisa la pausa en cada toma
             aviso("Mirando cada toma", 100 * (i + 1) / len(tomas))
