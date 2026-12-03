@@ -97,6 +97,20 @@
   <section id="vista-inicio">
     <div class="panel">
       <h2>Nuevo resumen</h2>
+      <details>
+        <summary>Importar paquete de Resumen Labs</summary>
+        <form id="form-labs">
+          <label>MP4 del resumen <input type="file" name="video" accept=".mp4" required></label>
+          <label>Mapa del montaje <input type="file" name="mapa" accept=".json" required></label>
+          <label>WAV provisional <input type="file" name="voz" accept=".wav" required></label>
+          <label>Guion <input type="file" name="guion" accept=".txt,.json,.md" required></label>
+          <label>Cortes mudos unidos en un MP4 (opcional) <input type="file" name="cortes" accept=".mp4"></label>
+          <label>Mapa de voz (opcional) <input type="file" name="mapa_voz" accept=".json"></label>
+          <button class="principal" type="submit">Importar y revisar</button>
+          <div class="barra oculto" id="barra-subida-labs"><i></i></div>
+          <button id="btn-cancelar-subida-labs" type="button" class="oculto chico">Cancelar</button>
+        </form>
+      </details>
       <div id="soltar">Arrastra aquí el resumen descargado (MP4)<br><small>o haz clic para elegirlo</small></div>
       <input type="file" id="archivo" accept="video/*" class="oculto">
       <div class="barra oculto" id="barra-subida"><i></i></div>
@@ -131,7 +145,12 @@
       <h2>Enseñarle un video de referencia</h2>
       <p style="color:var(--suave);font-size:13px;margin-top:0">La app estudia cortes, transiciones, música, voz, narración, ganchos y el personaje del canal, y lo guarda en su memoria. Tarda: va lento pero seguro.</p>
       <div id="soltar-ref" class="soltar">Arrastra aquí un resumen de otro canal (MP4)<br><small>o haz clic para elegirlo</small></div>
-      <input type="file" id="archivo-ref" accept="video/*" class="oculto">
+      <label>Qué estudiar <select id="foco-ref">
+        <option value="todo">Todo el resumen</option><option value="gancho">Gancho y apertura</option>
+        <option value="ritmo">Ritmo y cortes</option><option value="avatar">Uso del avatar</option>
+        <option value="narracion">Narración y remates</option>
+      </select></label>
+      <input type="file" id="archivo-ref" accept=".mp4" multiple class="oculto">
       <div class="barra oculto" id="barra-subida-ref"><i></i></div>
       <button id="btn-cancelar-subida-ref" class="oculto chico" style="margin-top:8px">Cancelar subida</button>
       <div id="estado-ref" style="margin-top:12px"></div>
@@ -208,6 +227,7 @@
       <p style="margin-top:16px">
         <button class="principal" id="btn-rehacer">Rehacer los ✗</button>
         <button id="btn-yt">Exportar para YouTube</button>
+        <button id="btn-editable">Exportar MP4, voz y línea editable</button>
         <button id="btn-tt">Exportar para TikTok</button>
         <select id="partes" title="Partes para TikTok"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option></select>
       </p>
@@ -247,7 +267,7 @@
     <select name="motor_voz"><option value="generica">Voz neuronal genérica (necesita internet)</option><option value="gemini">Gemini TTS (necesita clave)</option><option value="prueba">Voz de prueba sin internet</option></select>
     <label>Acento de la voz genérica</label>
     <select name="acento"><option value="peru">Peruano</option><option value="panama">Panameño</option><option value="mexico">Mexicano</option></select>
-    <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="mostrar_mapache" value="true" style="width:auto"> Mostrar al mapache (aún sin animación final)</label>
+    <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="mostrar_mapache" value="true" style="width:auto"> Mostrar al mapache (poses animadas en 2D)</label>
     <p style="margin-top:18px;text-align:right"><button value="cancel">Cancelar</button> <button class="principal" id="guardar-ajustes">Guardar</button></p>
   </form>
 </dialog>
@@ -371,7 +391,7 @@ async function pintarAprender() {
     ${f.gancho ? `<br><span style="color:var(--suave)">Gancho: «${esc(f.gancho.frase)}»</span>` : ""}</span>
     <button class="chico" onclick="verInforme('${esc(f.video)}')">Ver lo aprendido</button>
     <button class="chico peligro" onclick="quitarReferencia('${esc(f.video)}')">Quitar</button></div>`);
-  const medias = (d.a_medias||[]).map(x => `<div><span class="nombre">${esc(x.video)} <span style="color:var(--suave)">· a medias</span></span>
+  const medias = (d.a_medias||[]).map(x => `<div><span class="nombre">${esc(x.archivo || x.video)} <span style="color:var(--suave)">· ${esc(x.estado || "a medias")}</span></span>
     ${x.puede_reanudar && !e.trabajando ? `<button class="chico" onclick="reanudarReferencia('${esc(x.video)}')">▶ Reanudar</button>` : ""}
     <button class="chico peligro" onclick="quitarReferencia('${esc(x.video)}')">Quitar</button></div>`);
   $("#fichas").innerHTML = filas.concat(medias).join("") || "<p style='color:var(--suave)'>Ninguno todavía.</p>";
@@ -404,9 +424,21 @@ async function quitarReferencia(id) {
   if (!r.ok) avisar(await detalle(r, "No se pudo quitar"));
   pintarAprender();
 }
-function subirReferencia(archivo) {
-  const datos = new FormData(); datos.append("video", archivo);
-  subirCon("/api/referencias", datos, "#barra-subida-ref", "#btn-cancelar-subida-ref", () => { $("#archivo-ref").value = ""; pintarAprender(); });
+function subirReferencias(archivos) {
+  const pendientes = Array.from(archivos);
+  const foco = $("#foco-ref").value;
+  function siguiente() {
+    const archivo = pendientes.shift();
+    if (!archivo) { $("#archivo-ref").value = ""; pintarAprender(); return; }
+    const datos = new FormData();
+    datos.append("video", archivo);
+    datos.append("foco", foco);
+    subirCon("/api/referencias", datos, "#barra-subida-ref", "#btn-cancelar-subida-ref", ok => {
+      pintarAprender();
+      if (ok) siguiente();
+    });
+  }
+  siguiente();
 }
 
 async function verInforme(id) {
@@ -431,7 +463,40 @@ async function verInforme(id) {
     ${(d.textos||[]).length ? `<details><summary>Textos que leyó en pantalla (${d.textos.length})</summary>${d.textos.map(t => `<div class="frase">${mmss(t.inicio)} · ${esc(t.tipo)} · «${esc(t.texto)}» · ${esc(t.color)} · ${esc(t.lugar)}</div>`).join("")}</details>` : ""}
     ${(d.momentos||[]).length ? `<details><summary>Momentos de la narración (${d.momentos.length})</summary>${d.momentos.map(m => `<div class="frase">${esc(m.recurso||m.funcion||"")}: «${esc(m.frase||"")}» <span style="color:var(--suave)">${esc(m.por_que_funciona||m.por_que||"")}</span></div>`).join("")}</details>` : ""}
     ${(d.memoria||[]).length ? `<details><summary>Lo que guardó en su memoria (${d.memoria.length})</summary>${d.memoria.map(m => `<div class="frase">${esc(m.funcion)} · ${esc(m.recurso)}: «${esc(m.frase)}» <span style="color:var(--suave)">${esc(m.por_que)}</span></div>`).join("")}</details>` : ""}`;
-  $("#dlg-informe").showModal();
+  const informe = $("#informe");
+  if ((d.propuestas || []).length) {
+    const bloque = document.createElement("section");
+    const titulo = document.createElement("h3");
+    titulo.textContent = "Técnicas para aprobar";
+    bloque.append(titulo);
+    for (const fila of d.propuestas) {
+      const panel = document.createElement("div");
+      panel.className = "frase";
+      const descripcion = document.createElement("p");
+      descripcion.textContent = mmss(fila.inicio) + "–" + mmss(fila.fin) + " · " + fila.tecnica;
+      const muestra = document.createElement("p");
+      muestra.textContent = fila.evidencia + " · " + fila.estado;
+      panel.append(descripcion, muestra);
+      for (const [accion, texto] of [["usar", "Usar"], ["descartar", "Descartar"], ["pendiente", "Dejar pendiente"]]) {
+        const boton = document.createElement("button");
+        boton.type = "button";
+        boton.textContent = texto;
+        boton.disabled = fila.estado === accion;
+        boton.onclick = async () => {
+          const datos = new FormData();
+          datos.append("accion", accion);
+          const url = "/api/referencias/" + encodeURIComponent(id) + "/tecnicas/" + fila.id;
+          const respuesta = await fetch(url, {method: "POST", body: datos});
+          if (respuesta.ok) { await verInforme(id); pintarAprender(); }
+          else avisar(await detalle(respuesta, "No se pudo guardar la decisión."));
+        };
+        panel.append(boton);
+      }
+      bloque.append(panel);
+    }
+    informe.append(bloque);
+  }
+  if (!$("#dlg-informe").open) $("#dlg-informe").showModal();
 }
 
 let tempPj = null;
@@ -486,7 +551,7 @@ async function cargarLista() {
   $("#lista").innerHTML = ps.length ? "" : "<p style='color:var(--suave)'>Todavía no hay proyectos.</p>";
   ps.forEach(p => {
     const d = document.createElement("div");
-    d.innerHTML = `<span class="nombre">${esc(p.nombre)}</span><span style="color:var(--suave)">${esc(p.mensaje||p.paso)}</span>
+    d.innerHTML = `<span class="nombre">${esc(p.titulo || p.nombre)}</span><span style="color:var(--suave)">${esc(p.mensaje||p.paso)}</span>
       <button class="chico peligro">Eliminar</button>`;
     d.querySelector(".nombre").onclick = () => abrir(p.nombre);
     d.querySelector("button").onclick = () => eliminarProyecto(p.nombre);
@@ -534,6 +599,7 @@ async function refrescar() {
   const d = await api(`/api/proyectos/${encodeURIComponent(actual)}`);
   const e = d.estado, idx = PASOS.findIndex(p => p[0] === e.paso);
   $("#pasos").innerHTML = PASOS.map((p,i) => `<div class="${i<idx?"hecho":i===idx?"actual":""}">${p[1]}</div>`).join("");
+  $("#titulo").textContent = e.titulo || actual;
   $("#mensaje").textContent = e.mensaje || "";
   $("#progreso").style.width = (e.progreso||0) + "%";
   $("#aviso").textContent = [e.aviso, ...(e.avisos_guion||[])].filter(Boolean).join(" · ");
@@ -541,7 +607,8 @@ async function refrescar() {
   $("#detalle-error").classList.toggle("oculto", !(e.error && e.detalle));
   $("#detalle-error pre").textContent = e.error ? (e.detalle || "") : "";
   if (e.interrumpido && !e.error) $("#mensaje").textContent = `Se quedó a medias (${e.progreso||0} %): la app se cerró mientras trabajaba. Lo hecho está guardado; pulsa «Reanudar».`;
-  $("#btn-continuar").classList.toggle("oculto", d.trabajando || !(e.error || e.detenido || e.interrumpido));
+  $("#btn-continuar").classList.toggle("oculto", d.trabajando || !(e.error || e.detenido || e.interrumpido || e.paso === "auditoria"));
+  $("#btn-continuar").textContent = e.paso === "auditoria" ? "Aprobar diagnóstico y continuar" : "Reanudar";
   $("#btn-detener").classList.toggle("oculto", !d.trabajando);
 
   if (d.pelicula || d.diagnostico) {
@@ -549,7 +616,19 @@ async function refrescar() {
     const p = d.pelicula;
     $("#pelicula").innerHTML = p ? `<div class="frase"><b>${esc(p.titulo_probable || "Película")}</b> · ${esc(p.genero)}<br>${esc(p.premisa)}</div>` : "";
     const g = d.diagnostico;
-    $("#diagnostico").innerHTML = g ? `<div class="frase">Corrige: ${Object.entries(g.cuenta).map(([k,v])=>`${v} ${NOMBRE_PROBLEMA[k]||esc(k)}`).join(" · ") || "no encontró fallas"}${g.ritmo && g.ritmo.lento ? ` · ritmo lento (${g.ritmo.actual} cortes/min contra ${g.ritmo.referencia})` : ""}</div>` : "";
+    $("#diagnostico").innerHTML = g ? `<div class="frase">Corrige: ${Object.entries(g.cuenta || {}).map(([k,v])=>`${v} ${NOMBRE_PROBLEMA[k]||esc(k)}`).join(" · ") || "no encontró fallas"}${g.ritmo && g.ritmo.lento ? ` · ritmo lento (${g.ritmo.actual} cortes/min contra ${g.ritmo.referencia})` : ""}</div>` : "";
+    if (g?.problemas?.length) {
+      const grupo = document.createElement("details");
+      const ver = document.createElement("summary");
+      ver.textContent = "Observaciones con tiempos (" + g.problemas.length + ")";
+      grupo.append(ver);
+      for (const problema of g.problemas) {
+        const nota = document.createElement("p");
+        nota.textContent = mmss(problema.inicio) + "–" + mmss(problema.fin) + " · " + problema.detalle;
+        grupo.append(nota);
+      }
+      $("#diagnostico").append(grupo);
+    }
     const rv = d.revision;
     $("#revision").innerHTML = rv ? `<div class="frase">Resultado: ${rv.cortes_por_minuto} cortes/min (referencia ${rv.referencia_cortes_por_minuto ?? "—"}) · toma más larga ${rv.toma_mas_larga_s} s · ${Math.round(rv.duracion_s/60*10)/10} min</div>` : "";
   }
@@ -602,6 +681,16 @@ async function vigilarExportar() {
   $("#btn-cancelar-exportar").classList.toggle("oculto", !e.trabajando);
   $("#exportado").innerHTML = e.error ? `<span class="error">${esc(e.error)}</span> Pulsa otra vez «Exportar» para reintentar.`
     : e.trabajando ? `${esc(e.mensaje||"Exportando…")} (${e.progreso||0} %)` : (e.archivos ? "Listo: " + e.archivos.map(esc).join(" · ") : esc(e.mensaje||""));
+  if (e.descargas?.length && !e.trabajando) {
+    $("#exportado").replaceChildren("Descargar: ");
+    for (const archivo of e.descargas) {
+      const enlace = document.createElement("a");
+      enlace.href = "/api/proyectos/" + encodeURIComponent(nombre) + "/archivo/" + encodeURIComponent(archivo);
+      enlace.download = archivo;
+      enlace.textContent = archivo;
+      $("#exportado").append(enlace, " · ");
+    }
+  }
   if (e.trabajando) tempExp = setTimeout(vigilarExportar, 1500);
 }
 
@@ -613,10 +702,19 @@ $("#soltar").addEventListener("drop", e => e.dataTransfer.files[0] && subir(e.da
 $("#btn-inicio").onclick = () => { actual = null; clearInterval(temporizador); clearInterval(tempRef); mostrar("inicio"); cargarLista(); };
 $("#btn-aprender").onclick = abrirAprender;
 $("#soltar-ref").onclick = () => $("#archivo-ref").click();
-$("#archivo-ref").onchange = e => e.target.files[0] && subirReferencia(e.target.files[0]);
+$("#archivo-ref").onchange = e => subirReferencias(e.target.files);
 ["dragover","dragenter"].forEach(ev => $("#soltar-ref").addEventListener(ev, e => { e.preventDefault(); $("#soltar-ref").classList.add("encima"); }));
 ["dragleave","drop"].forEach(ev => $("#soltar-ref").addEventListener(ev, e => { e.preventDefault(); $("#soltar-ref").classList.remove("encima"); }));
-$("#soltar-ref").addEventListener("drop", e => e.dataTransfer.files[0] && subirReferencia(e.dataTransfer.files[0]));
+$("#soltar-ref").addEventListener("drop", e => subirReferencias(e.dataTransfer.files));
+$("#form-labs").onsubmit = e => {
+  e.preventDefault();
+  const formulario = e.currentTarget, datos = new FormData(formulario);
+  for (const nombre of ["cortes", "mapa_voz"]) if (!datos.get(nombre)?.size) datos.delete(nombre);
+  subirCon("/api/proyectos/labs", datos, "#barra-subida-labs", "#btn-cancelar-subida-labs", (ok, r) => {
+    if (ok && r.nombre) { formulario.reset(); abrir(r.nombre); }
+  });
+};
+$("#btn-editable").onclick = () => exportar("editable");
 $("#btn-continuar").onclick = () => api(`/api/proyectos/${encodeURIComponent(actual)}/continuar`, {method:"POST"}).then(refrescar);
 $("#btn-cancelar-exportar").onclick = () => api(`/api/proyectos/${encodeURIComponent(actual)}/exportar/cancelar`, {method:"POST"}).then(vigilarExportar);
 $("#btn-pausar-pj").onclick = () => api("/api/personaje/pausar", {method:"POST"}).then(pintarPersonaje);

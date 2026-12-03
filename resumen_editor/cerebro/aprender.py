@@ -27,6 +27,8 @@ def _dur(video: Path) -> float:
 
 
 def ident(video: Path) -> str:
+    if re.fullmatch(r"[0-9a-f]{32}", video.stem):
+        return video.stem
     return re.sub(r"[^a-z0-9]+", "-", video.stem.lower()).strip("-")[:60]
 
 
@@ -81,19 +83,27 @@ def aprender(video: Path, aviso=None) -> dict:
         reglas = ""
     co = comprension.analizar(carpeta, video.name, dur, t["tomas"], vi, pa, vo, tx, so, mu, ef, en, reglas,
                               aviso=lambda m, p: paso(m, 88 + 0.08 * p))
-    paso("Guardando en la memoria", 96)
-    memoria.borrar_video(vid)  # si se reanuda, no duplica
-    n = memoria.guardar_video(vid, na)
-    n += memoria.guardar_texto_pantalla(vid, tx)
-    n += memoria.guardar_filas(comprension.filas_memoria(vid, co))
-    ficha = {"video": vid, "archivo": video.name, "duracion": round(dur, 1),
+    from ..archivos import guardar_json
+    recibo = carpeta / "referencia.json"
+    metadata = json.loads(recibo.read_text(encoding="utf-8")) if recibo.exists() else {}
+    paso("Guardando las técnicas para revisar", 96)
+    n = 0
+    if metadata:
+        from . import reglas_referencia
+        reglas_referencia.proponer(carpeta, metadata["foco"], t["tomas"], vi, na, dur)
+    else:
+        memoria.borrar_video(vid)  # si se reanuda, no duplica
+        n = memoria.guardar_video(vid, na)
+        n += memoria.guardar_texto_pantalla(vid, tx)
+        n += memoria.guardar_filas(comprension.filas_memoria(vid, co))
+    ficha = {"video": vid, "archivo": metadata.get("archivo", video.name), "duracion": round(dur, 1),
              "tomas": t["resumen"], "audio": {k: v for k, v in au.items() if k != "pausas"} |
              {"pausas": {k: v for k, v in au["pausas"].items() if k != "lista"}},
              "musica": musica.resumen(mu), "texto": tx["resumen"], "efectos": ef["resumen"], "ritmo": ri,
              "sonidos": so["resumen"], "encuadre": en["resumen"], "comprension": co.get("global"),
              "imagen": imagen.resumen(vi, t["tomas"]), "voz": vo["resumen"],
              "narracion": na["resumen"], "gancho": na.get("gancho"), "ejemplos_en_memoria": n}
-    final.write_text(json.dumps(ficha, ensure_ascii=False, indent=1), encoding="utf-8")
+    guardar_json(final, ficha)
     actualizar_manual()
     paso("Listo", 100)
     return ficha
@@ -144,7 +154,16 @@ def _proporcion(fichas, *camino):
 
 
 def actualizar_manual() -> dict:
-    propias = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(FICHAS.glob("*/ficha.json"))]
+    candidatas = sorted(FICHAS.glob("*/ficha.json"))
+    propias = [json.loads(p.read_text(encoding="utf-8")) for p in candidatas
+               if not (p.parent / "referencia.json").exists()]
+    reglas = []
+    for p in candidatas:
+        propuestas = p.parent / "propuestas.json"
+        if propuestas.is_file():
+            referencia = json.loads(p.read_text(encoding="utf-8"))
+            reglas.extend({**r, "archivo": referencia["archivo"]} for r in
+                          json.loads(propuestas.read_text(encoding="utf-8")) if r["estado"] == "usar")
     fichas = conocimiento.fichas_base() + propias  # lo estudiado antes de crear la app + lo que Jhon le enseña
     transiciones: dict[str, float] = {}
     for f in fichas:
@@ -156,6 +175,7 @@ def actualizar_manual() -> dict:
         for k, v in f["narracion"].get("recursos_por_minuto", {}).items():
             recursos.setdefault(k, []).append(v)
     manual = {
+        "reglas_aprobadas": reglas,
         "videos_estudiados": len(fichas),
         "videos_base": len(fichas) - len(propias),
         "pausas_por_minuto": _rango(_valores(fichas, "narracion", "pausas_por_minuto")),
@@ -209,5 +229,6 @@ def actualizar_manual() -> dict:
         "videos_propios": len(propias),
     }
     MANUAL.parent.mkdir(parents=True, exist_ok=True)
-    MANUAL.write_text(json.dumps(manual, ensure_ascii=False, indent=1), encoding="utf-8")
+    from ..archivos import guardar_json
+    guardar_json(MANUAL, manual)
     return manual

@@ -23,9 +23,10 @@ import threading
 import time
 import traceback
 from pathlib import Path
+from uuid import uuid4
 
 from . import guion as guion_mod
-from . import limpieza, lotes, montaje
+from . import archivos, limpieza, lotes, montaje
 from .config import estilo
 
 DATOS = Path(os.environ.get("RESUMEN_EDITOR_DATOS", Path.home() / "Documents" / "Resumen Editor"))
@@ -46,7 +47,7 @@ PASOS = ["entender", "limpieza", "guion", "voz", "montaje", "revision", "lotes"]
 
 
 def ajustes() -> dict:
-    base = {"motor_voz": "generica", "acento": "peru", "clave_gemini": "", "voz_base": "Algenib",
+    base = {"motor_voz": "piper", "acento": "peru", "clave_gemini": "", "voz_base": "Algenib",
             "tamano": [1920, 1080], "mostrar_mapache": False}
     if AJUSTES.exists():
         base.update(json.loads(AJUSTES.read_text(encoding="utf-8")))
@@ -57,7 +58,7 @@ def guardar_ajustes(nuevos: dict) -> None:
     DATOS.mkdir(parents=True, exist_ok=True)
     a = ajustes()
     a.update(nuevos)
-    AJUSTES.write_text(json.dumps(a, ensure_ascii=False, indent=1), encoding="utf-8")
+    archivos.guardar_json(AJUSTES, a)
 
 
 def manual() -> dict:
@@ -95,15 +96,21 @@ class Proyecto:
 
     # ---------- creación y estado ----------
     @classmethod
-    def crear(cls, video: Path, nombre: str | None = None) -> "Proyecto":
+    def crear(cls, video: Path, nombre: str | None = None, *, mover=False) -> "Proyecto":
         nombre = nombre or Path(video).stem
-        carpeta = PROYECTOS / nombre
-        carpeta.mkdir(parents=True, exist_ok=True)
+        carpeta = PROYECTOS / uuid4().hex
+        carpeta.mkdir(parents=True)
         destino = carpeta / "origen.mp4"
-        if not destino.exists():
-            shutil.copy2(video, destino)
-        p = cls(carpeta)
-        p.guardar_estado(paso="creado", progreso=0, mensaje="Proyecto creado")
+        try:
+            if mover:
+                video.replace(destino)
+            else:
+                shutil.copy2(video, destino)
+            p = cls(carpeta)
+            p.guardar_estado(titulo=nombre, paso="creado", progreso=0, mensaje="Proyecto creado")
+        except Exception:
+            shutil.rmtree(carpeta, ignore_errors=True)
+            raise
         return p
 
     @property
@@ -119,7 +126,7 @@ class Proyecto:
         return json.loads(ruta.read_text(encoding="utf-8")) if ruta.exists() else defecto
 
     def escribir(self, nombre: str, datos) -> None:
-        (self.dir / nombre).write_text(json.dumps(datos, ensure_ascii=False, indent=1), encoding="utf-8")
+        archivos.guardar_json(self.dir / nombre, datos)
 
     def estado(self) -> dict:
         return self.leer("estado.json", {"paso": "creado", "progreso": 0, "mensaje": ""})
@@ -160,6 +167,9 @@ class Proyecto:
     def _motor_voz(self):
         from . import voz
         a = ajustes()
+        if a["motor_voz"] == "piper":
+            from .cerebro import modelos
+            return voz.VozPrueba(modelos.ruta("piper_es", aviso=self._aviso("voz")))
         if a["motor_voz"] == "gemini" and a["clave_gemini"]:
             return voz.VozGemini(a["clave_gemini"], a["voz_base"])
         if a["motor_voz"] == "prueba":
@@ -168,20 +178,34 @@ class Proyecto:
 
     def generar_voz(self, solo: set[int] | None = None) -> None:
         self.guardar_estado(paso="voz", mensaje="Grabando la voz…", progreso=0)
-        motor = self._motor_voz()
+        motor = None
+        opciones = ajustes()
+        perfil = {k: opciones[k] for k in ("motor_voz", "acento", "voz_base")}
         _, frases = guion_mod.cargar(self.dir / "guion.json")
         for i, f in enumerate(frases):
             destino = self.dir / "voz" / f"{f.id:03d}.wav"
-            if (solo is None and destino.exists()) or (solo is not None and f.id not in solo):
+            if solo is not None and f.id not in solo:
                 continue
             self.revisar_parada()
-            motor.generar(f, destino)
+            registro = f"voz/{f.id:03d}.json"
+            firma = {"texto": f.hablado, "emocion": f.emocion, "velocidad": f.velocidad, "motor": perfil}
+            cache = self.leer(registro, {})
+            if (destino.is_file() and destino.stat().st_size > 44 and cache.get("firma") == firma
+                    and cache.get("sha256") == archivos.huella(destino)):
+                continue
+            if motor is None:
+                motor = self._motor_voz()
+            with archivos.temporal(destino) as temporal:
+                motor.generar(f, temporal)
+                archivos.duracion_pista(archivos.medios(temporal), "audio")
+                archivos.decodificar(temporal, "0:a:0")
+            self.escribir(registro, {"firma": firma, "sha256": archivos.huella(destino)})
             self.guardar_estado(progreso=round(100 * (i + 1) / len(frases), 2))
 
-    def _elector(self):
+    def _elector(self, excluidos=()):
         from .cerebro.cortes import Elector
         return Elector(self.leer("entender/tomas.json")["tomas"], self.leer("entender/imagen.json", []),
-                       self.leer("entender/diagnostico.json", {}), manual())
+                        self.leer("entender/diagnostico.json", {}), manual(), excluidos=excluidos)
 
     def montar(self, solo: set[int] | None = None) -> None:
         self.guardar_estado(paso="montaje", mensaje="Armando el video…", progreso=0)
@@ -190,24 +214,40 @@ class Proyecto:
         fondo = self.dir / "fondo.wav"
         _, frases = guion_mod.cargar(self.dir / "guion.json")
         tam = tuple(ajustes()["tamano"])
-        elector = self._elector()
+        elector = self._elector(excluidos)
+        opciones = ajustes()
+        paquete = self.leer("paquete-labs.json")
+        fuente = self.dir / "cortes-mudos.mp4" if paquete else self.origen
+        fondo = fondo if not paquete and fondo.exists() else None
+        firma_global = {"version": 1, "limpieza": limp, "tamano": list(tam), "mapache": opciones["mostrar_mapache"],
+                        "origen": archivos.huella(fuente), "fondo": archivos.huella(fondo) if fondo else None,
+                        "tomas": archivos.huella(self.analisis / "tomas.json"),
+                        "diagnostico": archivos.huella(self.analisis / "diagnostico.json"), "manual": manual()}
         partes = []
+        recalcular = False
         for i, f in enumerate(frases):
             self.revisar_parada()
             pieza = self.dir / "trabajo" / f"frase_{f.id:03d}.mp4"
             hecha = self.dir / "trabajo" / f"frase_{f.id:03d}.json"
-            if pieza.exists() and hecha.exists() and not (solo and f.id in solo):
-                for s, e in json.loads(hecha.read_text())["trozos"]:  # lo ya montado cuenta como usado
-                    elector.usadas.update(t["n"] for t in elector.tomas if t["inicio"] < e and t["fin"] > s)
+            voz = self.dir / "voz" / f"{f.id:03d}.wav"
+            firma = {"global": firma_global, "voz": archivos.huella(voz), "texto": f.texto,
+                     "fuentes": f.fuentes or [list(f.fuente)], "emocion": f.emocion}
+            cache = self.leer(f"trabajo/{hecha.name}", {})
+            if (not recalcular and pieza.is_file() and cache.get("firma") == firma
+                    and cache.get("sha256") == archivos.huella(pieza) and not (solo and f.id in solo)):
+                elector.usadas.update(cache["usadas"])
+                elector.azar.setstate((3, tuple(cache["azar"]), None))
             else:
-                montaje.montar_frase(f, self.dir / "voz" / f"{f.id:03d}.wav", self.origen, [], excluidos,
-                                     limp["logo"], tam, self.dir / "trabajo", fondo if fondo.exists() else None,
-                                     elector=elector, mapache=ajustes()["mostrar_mapache"])
+                recalcular = True
+                montaje.montar_frase(f, voz, fuente, [], excluidos, limp["logo"], tam, self.dir / "trabajo", fondo,
+                                     elector=elector, mapache=opciones["mostrar_mapache"], firma=firma)
             partes.append(pieza)
             self.guardar_estado(progreso=round(100 * (i + 1) / len(frases), 2))
-        montaje.unir(partes, self.dir / "resumen.mp4")
+        self.revisar_parada()
+        montaje.unir(partes, self.dir / "resumen.mp4", comprobar=True)
         self.revisar()
         self.preparar_lotes(partes, frases)
+        self.guardar_estado(montaje_pendiente=False)
 
     def revisar(self) -> dict:
         """Autorrevisión: mide el resultado contra lo aprendido de las referencias."""
@@ -279,6 +319,16 @@ class Proyecto:
 
     def exportar(self, formato: str = "youtube", partes: int = 1, aviso=None, parar=None) -> list[Path]:
         """Exporta el resumen. `aviso(mensaje, progreso)` informa el avance; si `parar` se activa, se corta."""
+        if self.trabajando or self.estado().get("montaje_pendiente"):
+            raise RuntimeError("Termina de actualizar el montaje antes de exportar.")
+        if formato == "editable":
+            from . import editorial
+
+            def comprobar_parada():
+                if parar is not None and parar.is_set():
+                    raise Cancelado()
+
+            return editorial.exportar(self, aviso or (lambda *_: None), comprobar_parada)
         cfg = estilo("montaje")["exportar"]
         W, H = cfg[formato]
         origen = self.dir / "resumen.mp4"
@@ -322,7 +372,14 @@ class Proyecto:
                     p.wait()
                 temporal.unlink(missing_ok=True)
                 raise
-            temporal.replace(destino)
+            try:
+                archivos.verificar_av(temporal, largo)
+                archivos.decodificar(temporal, "0:v:0", "0:a:0")
+                if parar is not None and parar.is_set():
+                    raise Cancelado()
+                temporal.replace(destino)
+            finally:
+                temporal.unlink(missing_ok=True)
             salidas.append(destino)
         return salidas
 

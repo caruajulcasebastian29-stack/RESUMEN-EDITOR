@@ -9,11 +9,13 @@ from __future__ import annotations
 import json
 import subprocess
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 from PIL import Image
 
 from . import recursos
 from .config import estilo
+from . import archivos
 from .guion import Frase
 from .limpieza import filtro_logo
 
@@ -138,24 +140,27 @@ def _audio_frase(f: Frase, voz: Path, dur: float, trabajo: Path, fondo: Path | N
 
 
 def montar_frase(f: Frase, voz: Path, video: Path, cortes, excluidos, logo, tamano, trabajo: Path,
-                 fondo: Path | None = None, elector=None, mapache: bool = False) -> Path:
+                 fondo: Path | None = None, elector=None, mapache: bool = False, firma=None) -> Path:
     """Arma una frase. Con `elector` (cerebro.cortes.Elector) las tomas se eligen por contenido;
     sin él se usa el reparto por tiempo antiguo. El mapache solo se pone si `mapache` es True:
     hasta tener la animación real no se muestra (Jhon rechazó la imagen fija)."""
     cfg = estilo("montaje")
     W, H = tamano
     trabajo.mkdir(parents=True, exist_ok=True)
-    dur = duracion_audio(voz) + (1.3 if f.pausa else 0.15)
+    dur_voz = duracion_audio(voz)
+    dur = round((dur_voz + (1.3 if f.pausa else 0.15)) * FPS) / FPS
     if elector is not None:
         fuentes = [tuple(x) for x in getattr(f, "fuentes", None) or [f.fuente]]
-        trozos = elector.elegir(fuentes, f.hablado, dur, reservar=not getattr(f, "fuentes", None))
+        trozos = elector.elegir(fuentes, f.hablado, dur_voz, reservar=not getattr(f, "fuentes", None))
     else:
         trozos = elegir_planos(f.fuente, dur, cortes, excluidos)
     base = trabajo / f"base_{f.id:03d}.mp4"
     _render_base(video, trozos, logo, tamano, base)
     audio = _audio_frase(f, voz, dur, trabajo, fondo, trozos)
 
-    entradas, filtros, etiqueta = [], [], "[0:v]"
+    entradas = []
+    filtros = [f"[0:v]tpad=stop_mode=clone:stop_duration={dur - dur_voz + 0.08:.3f}[base]"]
+    etiqueta = "[base]"
 
     def poner(ruta: Path, inicio: float, fin: float, imagen: bool) -> None:
         nonlocal etiqueta
@@ -176,12 +181,14 @@ def montar_frase(f: Frase, voz: Path, video: Path, cortes, excluidos, logo, tama
             ruta = trabajo / f"{tipo}_{f.id:03d}.png"
             recursos.tarjeta(texto, tamano, tipo).save(ruta)
             poner(ruta, 0, cfg[tipo]["duracion_s"], True)
+    modo_mapache = None
+    aviso_mapache = None
     if f.gesto and mapache:
         # Plano completo del mapache reaccionando, en el remate de la frase (como los canales de
         # referencia: 1 a 3 s). La boca se sincroniza con el trozo de voz que cae en ese plano.
         from . import animacion
-        largo = min(3.0, max(1.2, dur * 0.45))
-        ini = max(0.0, dur - largo)
+        largo = min(dur_voz, 3.0, max(1.2, dur_voz * 0.45))
+        ini = max(0.0, dur_voz - largo)
         trozo_voz = trabajo / f"voz_inserto_{f.id:03d}.wav"
         subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", str(voz), "-ss", f"{ini:.3f}", "-t", f"{largo:.3f}",
                         "-af", f"apad=whole_dur={largo:.3f}", str(trozo_voz)], check=True)
@@ -190,26 +197,51 @@ def montar_frase(f: Frase, voz: Path, video: Path, cortes, excluidos, logo, tama
         subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-ss", f"{s0:.3f}", "-i", str(video), "-frames:v", "1",
                         str(fondo_img)], check=True)
         emocion = "groseria" if f.groseria else ("furioso" if f.rata else (f.gesto or f.emocion))
-        clip = animacion.inserto(trozo_voz, emocion, tamano, trabajo / f"mapache_{f.id:03d}.mp4", fondo_img, semilla=f.id)
-        entradas.extend(["-itsoffset", f"{ini:.3f}", "-i", str(clip)])
-        k = entradas.count("-i")
-        filtros.append(f"{etiqueta}[{k}:v]overlay=0:0:eof_action=pass:enable='between(t,{ini:.2f},{dur:.2f})'[c{k}]")
-        etiqueta = f"[c{k}]"
+        plano = bool(f.rata or f.groseria or f.gesto in {"remate", "furioso"})
+        dimension = tamano if plano else (max(2, W // 10 * 2), max(2, H // 6 * 2))
+        esquina = "0:0" if plano else animacion.esquina_segura(base, ini, dur_voz, tamano, dimension)
+        if esquina is None:
+            aviso_mapache = "No se comprobó una esquina libre durante la aparición."
+        else:
+            clip = animacion.inserto(trozo_voz, emocion, dimension, trabajo / f"mapache_{f.id:03d}.mov",
+                                     fondo_img if plano else None)
+            entradas.extend(["-itsoffset", f"{ini:.3f}", "-i", str(clip)])
+            k = entradas.count("-i")
+            filtros.append(f"{etiqueta}[{k}:v]overlay={esquina}:eof_action=pass:enable='between(t,{ini:.3f},{dur_voz:.3f})'[c{k}]")
+            etiqueta = f"[c{k}]"
+            modo_mapache = "plano" if plano else "esquina"
 
     salida = trabajo / f"frase_{f.id:03d}.mp4"
     n_audio = 1 + entradas.count("-i")
     cmd = ["ffmpeg", "-loglevel", "error", "-y", "-i", str(base), *entradas, "-i", str(audio)]
-    cmd += ["-filter_complex", ";".join(filtros), "-map", etiqueta] if filtros else ["-map", "0:v"]
+    cmd += ["-filter_complex", ";".join(filtros), "-map", etiqueta]
     cmd += ["-map", f"{n_audio}:a", "-t", f"{dur:.3f}", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
             "-pix_fmt", "yuv420p", "-r", str(FPS), "-c:a", "aac", "-b:a", "160k", "-ar", "44100", str(salida)]
-    subprocess.run(cmd, check=True)
-    (trabajo / f"frase_{f.id:03d}.json").write_text(json.dumps({"dur": dur, "trozos": trozos}), encoding="utf-8")
+    with archivos.temporal(salida) as pendiente:
+        subprocess.run([*cmd[:-1], str(pendiente)], check=True)
+        archivos.verificar_av(pendiente, dur)
+    registro = {"dur": dur, "trozos": trozos, "firma": firma, "sha256": archivos.huella(salida),
+                "usadas": sorted(elector.usadas) if elector else [], "azar": elector.azar.getstate()[1] if elector else [],
+                "mapache": modo_mapache, "aviso_mapache": aviso_mapache}
+    archivos.guardar_json(trabajo / f"frase_{f.id:03d}.json", registro)
     return salida
 
 
-def unir(partes: list[Path], destino: Path) -> Path:
-    lista = destino.with_suffix(".txt")
-    lista.write_text("".join(f"file '{p.resolve()}'\n" for p in partes), encoding="utf-8")
-    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(lista),
-                    "-c", "copy", "-movflags", "+faststart", str(destino)], check=True)
+def unir(partes: list[Path], destino: Path, *, comprobar=False) -> Path:
+    if not partes:
+        raise ValueError("El montaje no tiene ninguna frase con imagen y voz.")
+    with NamedTemporaryFile(mode="w", encoding="utf-8", suffix=".ffconcat", dir=destino.parent, delete=False) as f:
+        lista = Path(f.name)
+        for pieza in partes:
+            valor = pieza.resolve().as_posix().replace("'", "'\\''")
+            f.write(f"file '{valor}'\n")
+    try:
+        with archivos.temporal(destino) as pendiente:
+            subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(lista),
+                            "-c", "copy", "-movflags", "+faststart", str(pendiente)], check=True)
+            if comprobar:
+                archivos.verificar_av(pendiente)
+                archivos.decodificar(pendiente, "0:v:0", "0:a:0")
+    finally:
+        lista.unlink(missing_ok=True)
     return destino

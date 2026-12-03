@@ -1,0 +1,162 @@
+"""Regresiones del editor y piloto reproducible con archivos reales generados por FFmpeg."""
+import json
+import os
+import shutil
+import subprocess
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+from zipfile import ZipFile
+
+from resumen_editor import animacion, archivos, laboratorio, montaje, proyecto
+from resumen_editor.cerebro.cortes import Elector
+from resumen_editor.cerebro import modelos
+from resumen_editor.guion import interpretar
+
+
+def ffmpeg(*args):
+    r = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", *map(str, args)],
+                       capture_output=True, text=True)
+    if r.returncode:
+        raise RuntimeError(r.stderr)
+
+
+class Editor(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.temporal = TemporaryDirectory(prefix="editor-pruebas-")
+        cls.addClassCleanup(cls.temporal.cleanup)
+        cls.raiz = Path(cls.temporal.name)
+        cls.video = cls.raiz / "resumen.mp4"
+        cls.voz = cls.raiz / "voz.wav"
+        ffmpeg("-f", "lavfi", "-i", "testsrc2=size=160x90:rate=30:duration=6",
+               "-f", "lavfi", "-i", "sine=frequency=500:duration=6", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+               "-c:a", "aac", cls.video)
+        ffmpeg("-f", "lavfi", "-i", "sine=frequency=660:duration=2", cls.voz)
+
+    def setUp(self):
+        carpeta = self.raiz / str(len(list(self.raiz.iterdir())))
+        carpeta.mkdir()
+        self.dir = carpeta
+        for name, value in {"PROYECTOS": carpeta / "p", "DATOS": carpeta, "AJUSTES": carpeta / "ajustes.json"}.items():
+            active = patch.object(proyecto, name, value)
+            active.start()
+            self.addCleanup(active.stop)
+
+    def test_nombres_repetidos_y_originales(self):
+        a, b = proyecto.Proyecto.crear(self.video), proyecto.Proyecto.crear(self.video)
+        self.assertNotEqual(a.dir, b.dir)
+        self.assertEqual(a.estado()["titulo"], b.estado()["titulo"])
+        self.assertEqual(archivos.huella(a.origen), archivos.huella(self.video))
+
+    def test_limites_y_exclusion(self):
+        tomas = [{"n": 1, "inicio": 0, "fin": 2}, {"n": 2, "inicio": 2, "fin": 4}]
+        e = Elector(tomas, [], {}, {}, excluidos=[{"inicio": 1, "fin": 2}])
+        self.assertEqual(e.elegir([(0, 2)], "prueba", 1), [(0, 1)])
+        with self.assertRaisesRegex(ValueError, "Faltan"):
+            e.elegir([(0, 2)], "prueba", 1.1)
+        with self.assertRaisesRegex(ValueError, "Faltan"):
+            e.elegir([(2, 4)], "prueba", 4)
+
+    def test_modelo_vacio_se_repara(self):
+        cache = self.dir / "modelos"
+        (cache / "silero_vad.onnx").mkdir(parents=True)
+
+        def descargar(url, destino, progreso):
+            Path(destino).write_bytes(b"a" * 2048)
+
+        with patch.object(modelos, "CARPETA", cache), patch.object(modelos.urllib.request, "urlretrieve", descargar):
+            self.assertTrue(modelos.ruta("vad").is_file())
+
+    def test_retomar_voz_danada(self):
+        p = proyecto.Proyecto.crear(self.video)
+        p.escribir("guion.json", {"frases": [{"id": 1, "texto": "Prueba", "fuente": [0, 3]}]})
+        wav = p.dir / "voz" / "001.wav"
+        wav.parent.mkdir()
+        wav.touch()
+
+        class Motor:
+            def generar(self, frase, destino):
+                shutil.copy2(Editor.voz, destino)
+
+        with patch.object(p, "_motor_voz", return_value=Motor()) as cargar:
+            p.generar_voz()
+            proyecto.Proyecto(p.dir).leer("voz/001.json")
+            p.generar_voz()
+            self.assertEqual(cargar.call_count, 1)
+            wav.write_bytes(b"roto")
+            p.generar_voz()
+            self.assertEqual(cargar.call_count, 2)
+        self.assertGreater(wav.stat().st_size, 44)
+
+    def test_importar_labs(self):
+        p = proyecto.Proyecto.crear(self.video)
+        mapa = self.dir / "mapa.json"
+        archivos.guardar_json(mapa, self.plan())
+        guion = self.dir / "guion.txt"
+        guion.write_text("Una frase.", encoding="utf-8")
+        voz = self.dir / "locucion.wav"
+        ffmpeg("-i", self.video, "-map", "0:a:0", "-c:a", "pcm_s16le", voz)
+        laboratorio.importar(p, mapa, voz, guion)
+        self.assertEqual(p.estado()["paso"], "auditoria")
+        self.assertEqual(p.leer("entender/mapa.json")["hechos"][0]["que_pasa"], "Una frase.")
+        self.assertEqual([s["codec_type"] for s in archivos.medios(p.dir / "cortes-mudos.mp4")["streams"]], ["video"])
+        self.assertEqual(archivos.huella(p.origen), archivos.huella(self.video))
+        incorrecto = self.plan()
+        incorrecto["clips"][0]["frameStart"] = 2
+        with self.assertRaisesRegex(ValueError, "hueco"):
+            laboratorio.plano(incorrecto, 6)
+
+    @staticmethod
+    def plan():
+        return {"version": 1, "totalFrames": 180, "revision": "r1", "voiceRunId": "v1", "clips": [
+            {"id": "c1", "paragraphId": "p1", "text": "Una frase.", "sourceStart": 20, "evidenceStart": 20,
+             "evidenceEnd": 26, "frameStart": 0, "frames": 180},
+        ]}
+
+    def test_render_fallo_preserva_salida_y_exporta_editable(self):
+        p = proyecto.Proyecto.crear(self.video)
+        p.escribir("guion.json", {"titulo": "Prueba", "frases": [{"id": 1, "texto": "Una frase.", "fuente": [0, 4]}]})
+        p.escribir("entender/tomas.json", {"tomas": [{"n": 1, "inicio": 0, "fin": 6}]})
+        p.escribir("entender/diagnostico.json", {})
+        p.escribir("limpieza.json", {"logo": None, "excluidos": []})
+        proyecto.guardar_ajustes({"tamano": [160, 90]})
+        voz = p.dir / "voz" / "001.wav"
+        voz.parent.mkdir()
+        shutil.copy2(self.voz, voz)
+        with patch.object(proyecto, "manual", return_value={}), patch.object(p, "revisar"):
+            p.montar()
+            final = p.dir / "resumen.mp4"
+            antes = archivos.huella(final)
+            p.escribir("limpieza.json", {"logo": None, "excluidos": [{"inicio": 0, "fin": 6}]})
+            with self.assertRaisesRegex(ValueError, "Faltan"):
+                p.montar()
+            self.assertEqual(archivos.huella(final), antes)
+            p.escribir("limpieza.json", {"logo": None, "excluidos": []})
+            p.montar()
+        mp4, wav, timeline = p.exportar("editable")
+        archivos.verificar_av(mp4)
+        self.assertTrue(wav.is_file())
+        with ZipFile(timeline) as archivo:
+            self.assertEqual(set(archivo.namelist()), {"montaje.otio", "medios/frase-0001.mp4", "medios/voz-definitiva.wav"})
+            linea = archivo.read("montaje.otio").decode()
+        self.assertEqual(json.loads(linea)["tracks"]["children"][1]["kind"], "Video")
+        if shutil.which("otiotool"):
+            import opentimelineio as otio
+            resultado = otio.adapters.read_from_string(linea, adapter_name="otio_json")
+            self.assertEqual(len(resultado.tracks), 2)
+
+    def test_rhubarb_y_mapache(self):
+        if not animacion.ejecutable() and not os.environ.get("RE_EXIGIR_RHUBARB"):
+            self.skipTest("Rhubarb no está en esta máquina")
+        frase, _ = interpretar(1, "Una frase. [gesto: remate]", (0, 4), False)
+        e = Elector([{"n": 1, "inicio": 0, "fin": 6}], [], {}, {})
+        resultado = montaje.montar_frase(frase, self.voz, self.video, [], [], None, (160, 90), self.dir,
+                                         elector=e, mapache=True)
+        archivos.verificar_av(resultado)
+        self.assertTrue((self.dir / "mapache_001.mov").is_file())
+
+
+if __name__ == "__main__":
+    unittest.main()

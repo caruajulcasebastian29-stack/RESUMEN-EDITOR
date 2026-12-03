@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 from .. import guion as G
 from ..config import estilo, preferencias
 from . import conocimiento, ia, memoria
+from ..archivos import guardar_json
 
 BLOQUE_S = 75.0
 INTENTOS = 3
@@ -53,7 +54,15 @@ class Bloque(BaseModel):
     lineas: list[Linea]
 
 
+class Gancho(BaseModel):
+    texto: str
+    adelanto: int
+    respuesta: int
+
+
 def _sistema(manual: dict | None = None) -> str:
+    reglas = "\n".join(f"- {r['tecnica']} (referencia {r['archivo']}, {r['inicio']:.1f} s)"
+                        for r in (manual or {}).get("reglas_aprobadas", [])[-25:])
     n = estilo("narrador")
     reg = n["registros"]
     return f"""Eres el guionista de un canal de resúmenes de películas en YouTube. El narrador es un {n['personaje']['especie']}:
@@ -79,6 +88,9 @@ No inventas hechos: cuentas solo lo que está en el mapa de la historia.
 {conocimiento.guia()}
 
 {conocimiento.manual_texto(manual)}
+
+Técnicas aprobadas por Jhon, con origen verificable:
+{reglas}
 
 {_aprendido()}"""
 
@@ -121,11 +133,11 @@ Escribe las frases del mapache para estos hechos, en orden. Respeta el número d
 (±15 %). Usa marcas donde aporten: [tarjeta: …] cuando pasa el tiempo, [lugar: …] al cambiar de sitio,
 [rotulo: …] la primera vez que aparece un personaje importante, [gesto: emoción] en los momentos de reacción."""
 
-PEDIDO_GANCHO = """Escribe el gancho del video (los primeros {seg} segundos, unas {palabras} palabras).
-Estructura que usan los canales que más funcionan: {plantilla}.
-Ganchos reales aprendidos: {ganchos}
-Película: {titulo} ({genero}). {premisa} Final: {final}
-Debe dar ganas de quedarse sin contar el final. Puede incluir [tarjeta: TÍTULO EN BROMA]."""
+PEDIDO_GANCHO = """Escribe un gancho breve en español (unas {palabras} palabras) basado en estos hechos:
+{hechos}
+Devuelve texto, el ID del hecho que se verá en el adelanto y el ID del hecho posterior que lo responde.
+Solo lo que está en esos hechos. Preserva el orden de causa y consecuencia y evita contar el final.
+Técnicas autorizadas para el gancho: {tecnicas}."""
 
 
 def _palabras_que_caben(seg: float, ppm: float) -> int:
@@ -202,22 +214,22 @@ def escribir(carpeta: Path, mapa: dict, manual: dict, aviso=None) -> Path:
     insertos = (manual.get("insertos_personaje_por_minuto") or {}).get("mediana") or 1.5
 
     if not estado["gancho"]:
-        g = estilo("narrador")["gancho"]
-        seg = sum(g["duracion_s"]) / 2
-        ganchos = "; ".join(f"«{x['frase']}» ({x['tipo']})" for x in manual.get("ganchos", [])[:5]) or "—"
-        texto = ia.preguntar(PEDIDO_GANCHO.format(seg=seg, palabras=_palabras_que_caben(seg, ppm),
-                                                  plantilla=" → ".join(g["plantilla"]), ganchos=ganchos,
-                                                  titulo=peli["titulo_probable"] or "la película",
-                                                  genero=peli["genero"], premisa=peli["premisa"], final=peli["final"]),
-                             papel="escritor", sistema=sistema, temperatura=0.8)
-        # imágenes del gancho: los momentos más fuertes, sin el último quinto (no se adelanta el final)
-        limite = hechos[-1]["fin"] * 0.8 if hechos else 0
-        fuertes = sorted((h for h in hechos if h["fin"] <= limite), key=lambda h: -h["importancia"])[:5]
-        fuentes = sorted([[h["inicio"], h["fin"]] for h in fuertes]) or [[0, seg]]
-        estado["frases"].append({"texto": texto.strip().strip('"'), "fuente": fuentes[0], "fuentes": fuentes,
-                                 "gancho": True})
+        validos = [h for h in hechos if h.get("imagen_coincide", True)]
+        candidatos = sorted(sorted(validos, key=lambda h: -h["importancia"])[:35], key=lambda h: h["inicio"])
+        if len(candidatos) > 1:
+            lista = "\n".join(f"{h['id']} [{h['fin'] - h['inicio']:.1f} s] {h['que_pasa']}" for h in candidatos)
+            reglas = "; ".join(r["tecnica"] for r in manual.get("reglas_aprobadas", []) if r["tipo"] == "gancho")
+            g = ia.estructurado(PEDIDO_GANCHO.format(palabras=12, hechos=lista, tecnicas=reglas or "—"),
+                                Gancho, papel="escritor", sistema=sistema, temperatura=0.4)
+            por_id = {h["id"]: h for h in candidatos}
+            a, b = por_id.get(g.adelanto), por_id.get(g.respuesta)
+            if a and b and b["inicio"] > a["inicio"] and g.texto.strip():
+                fuente = [a["inicio"], a["fin"]]
+                estado["frases"].append({"texto": g.texto.strip(), "fuente": fuente, "fuentes": [fuente],
+                                         "gancho": True, "adelanto": a["id"], "respuesta": b["id"],
+                                         "respuesta_tiempo": b["inicio"]})
         estado["gancho"] = True
-        parcial.write_text(json.dumps(estado, ensure_ascii=False, indent=1), encoding="utf-8")
+        guardar_json(parcial, estado)
 
     i = estado["hecho_siguiente"]
     while i < len(hechos):
@@ -244,7 +256,7 @@ def escribir(carpeta: Path, mapa: dict, manual: dict, aviso=None) -> Path:
         for h in bloque:
             propias = [x for x in lineas if x["hecho"] == h["id"]]
             if not propias:
-                continue
+                raise ia.ErrorIA(f"El guion omitió el hecho {h['id']} a los {h['inicio']:.1f} s. Falta reintentar el bloque.")
             for x in propias:
                 if "[groseria:" in x["texto"]:
                     estado["ultima_groseria"] = h["inicio"]
@@ -260,13 +272,13 @@ def escribir(carpeta: Path, mapa: dict, manual: dict, aviso=None) -> Path:
                 t0 += parte
         i += len(bloque)
         estado["hecho_siguiente"] = i
-        parcial.write_text(json.dumps(estado, ensure_ascii=False, indent=1), encoding="utf-8")
+        guardar_json(parcial, estado)
         if aviso:
             aviso("Escribiendo la narración", 100 * i / max(1, len(hechos)))
 
     guion = {"titulo": peli["titulo_probable"],
              "frases": [{"id": k + 1, **f} for k, f in enumerate(estado["frases"])]}
-    destino.write_text(json.dumps(guion, ensure_ascii=False, indent=1), encoding="utf-8")
+    guardar_json(destino, guion)
     parcial.unlink(missing_ok=True)
     ia.liberar("escritor")
     return destino
