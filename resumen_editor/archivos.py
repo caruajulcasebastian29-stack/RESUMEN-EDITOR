@@ -4,6 +4,7 @@ import json
 import math
 import os
 import subprocess
+import wave
 from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
@@ -65,3 +66,20 @@ def decodificar(ruta: Path, *pistas: str) -> None:
         ["ffmpeg", "-v", "error", "-xerror", "-nostdin", "-i", str(ruta), *mapas, "-f", "null", "-"],
         capture_output=True, check=True,
     )
+
+
+def concatenar_pcm(pistas, destino: Path, *, frecuencia: int, canales: int, parar=None) -> None:
+    """Une WAV de 16 bits con exactamente el número de muestras de cada pieza."""
+    with wave.open(str(destino), "wb") as salida:
+        salida.setparams((canales, 2, frecuencia, 0, "NONE", "not compressed"))
+        for pista, restantes in pistas:
+            if parar:
+                parar()
+            with wave.open(str(pista), "rb") as origen:
+                if (origen.getnchannels(), origen.getsampwidth(), origen.getframerate()) != (canales, 2, frecuencia):
+                    raise ValueError(f"Formato WAV inesperado en {pista.name}.")
+                while restantes:
+                    muestras = min(restantes, frecuencia)
+                    datos = origen.readframes(muestras).ljust(muestras * canales * 2, b"\0")
+                    salida.writeframesraw(datos)
+                    restantes -= muestras

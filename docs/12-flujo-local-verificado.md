@@ -52,6 +52,17 @@ tiempos. **Usar** incorpora la técnica a la guía que recibe el guionista. **De
 La pestaña **Personaje** recibe clips usados para estudiar la forma de interpretar. Las referencias
 de edición aportan técnicas. Los clips usados como ejemplo no se insertan en los proyectos.
 
+## Apariciones del mapache
+
+El personaje tiene ocho vistas de cuerpo entero y cuatro expresiones de actuación. El editor
+compone sus renders con alfa y sincroniza la boca desde el WAV del proyecto. Los comentarios
+breves usan una vista a tres cuartos orientada hacia la acción. El detector de caras tiene que
+encontrar una esquina superior despejada antes de añadir el personaje.
+
+Los reclamos y remates usan un plano propio con iluminación cálida y fría, una sombra suave
+y un acercamiento de cámara. El montaje vuelve a la acción en el mismo punto previsto.
+En **Ajustes**, activa **Mostrar al mapache** para renderizar las apariciones que indica el guion.
+
 ## Pausa, reanudación y exportación
 
 - Usa **Pausar** para detener el trabajo en el siguiente punto seguro. Al reabrir, **Reanudar**

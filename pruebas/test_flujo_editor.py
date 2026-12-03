@@ -199,6 +199,22 @@ class Editor(unittest.TestCase):
         archivos.verificar_av(resultado)
         self.assertTrue((self.dir / "mapache_001.mov").is_file())
 
+    def test_ocho_vistas_tienen_silueta(self):
+        self.assertEqual(len(set(animacion.VISTAS)), 8)
+        for vista in animacion.VISTAS:
+            with self.subTest(vista=vista):
+                alfa = animacion.vista(vista).getchannel("A")
+                self.assertEqual(alfa.getextrema(), (0, 255))
+                self.assertEqual(alfa.getpixel((0, 0)), 0)
+
+    def test_esquina_con_alfa_y_movimiento(self):
+        fotogramas = list(animacion._fotogramas((160, 180), .4,
+                            [{"start": .1, "end": .35, "value": "D"}], "esquina", "burla", "izquierda", .8))
+        centro = fotogramas[7]
+        self.assertEqual(centro.getpixel((0, 0))[3], 0)
+        self.assertGreater(centro.getchannel("A").getextrema()[1], 230)
+        self.assertNotEqual(fotogramas[3].tobytes(), centro.tobytes())
+
     def test_piper_en_espanol(self):
         if not os.environ.get("RE_VOZ_PIPER"):
             self.skipTest("La voz local se prueba con la descarga de Windows")
@@ -217,6 +233,19 @@ class Editor(unittest.TestCase):
                                    "intervalo_mapache": [2, 3], "mapache": "plano"}, 120)
         self.assertEqual([p["source_range"]["start_time"]["value"] for p in planos], [0, 30, 60, 90])
         self.assertEqual(sum(p["source_range"]["duration"]["value"] for p in planos), 120)
+
+    def test_union_de_varias_frases_cuadra_audio_y_linea(self):
+        f, _ = interpretar(1, "Esta es una frase de prueba.", (0, 4), False)
+        e = Elector([{"n": 1, "inicio": 0, "fin": 6}], [], {}, {})
+        parte = montaje.montar_frase(f, self.voz, self.video, [], [], None, (160, 90), self.dir, elector=e)
+        cuadros = montaje._cuadros(parte)
+        p = self.dir / "continuo.mp4"
+        montaje.unir_resumen([(parte, self.dir / "audio_001.wav", cuadros)] * 25, p, lambda: None)
+        self.assertEqual(montaje._cuadros(p), cuadros * 25)
+        info = archivos.medios(p)
+        esperado = cuadros * 25 / montaje.FPS
+        self.assertAlmostEqual(archivos.duracion_pista(info, "video"), esperado, delta=0.015)
+        self.assertAlmostEqual(archivos.duracion_pista(info, "audio"), esperado, delta=0.025)
 
 
 if __name__ == "__main__":

@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import subprocess
 from pathlib import Path
-from tempfile import NamedTemporaryFile
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 from PIL import Image
 
@@ -199,24 +199,27 @@ def montar_frase(f: Frase, voz: Path, video: Path, cortes, excluidos, logo, tama
         trozo_voz = trabajo / f"voz_inserto_{f.id:03d}.wav"
         subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", str(voz), "-ss", f"{ini:.3f}", "-t", f"{largo:.3f}",
                         "-af", f"apad=whole_dur={largo:.3f}", str(trozo_voz)], check=True)
-        fondo_img = trabajo / f"fondo_inserto_{f.id:03d}.jpg"
-        s0 = trozos[-1][0] if trozos else 0
-        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-ss", f"{s0:.3f}", "-i", str(video), "-frames:v", "1",
-                        str(fondo_img)], check=True)
         emocion = "groseria" if f.groseria else ("furioso" if f.rata else (f.gesto or f.emocion))
-        plano = bool(f.rata or f.groseria or f.gesto in {"remate", "furioso"})
-        dimension = tamano if plano else (max(2, W // 10 * 2), max(2, H // 6 * 2))
+        plano = bool(f.rata or f.groseria or f.gesto in {"remate", "furioso", "frustrado"})
+        dimension = tamano if plano else (max(4, W // 9 * 2), max(4, H // 5 * 2))
         esquina = "0:0" if plano else animacion.esquina_segura(base, ini, dur_voz, tamano, dimension)
         if esquina is None:
             aviso_mapache = "No se comprobó una esquina libre durante la aparición."
         else:
+            referencia = None
+            orientacion = "izquierda"
+            if not plano:
+                referencia = trabajo / f"luz_{f.id:03d}.jpg"
+                subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{ini + largo * .4:.3f}",
+                                "-i", str(base), "-frames:v", "1", str(referencia)], check=True)
+                orientacion = "derecha" if int(esquina.split(":")[0]) < W / 2 else "izquierda"
+            modo_mapache = "plano" if plano else "esquina"
             clip = animacion.inserto(trozo_voz, emocion, dimension, trabajo / f"mapache_{f.id:03d}.mov",
-                                     fondo_img if plano else None)
+                                     modo=modo_mapache, orientacion=orientacion, referencia_luz=referencia)
             entradas.extend(["-itsoffset", f"{ini:.3f}", "-i", str(clip)])
             k = entradas.count("-i")
             filtros.append(f"{etiqueta}[{k}:v]overlay={esquina}:eof_action=pass:enable='between(t,{ini:.3f},{dur_voz:.3f})'[c{k}]")
             etiqueta = f"[c{k}]"
-            modo_mapache = "plano" if plano else "esquina"
             intervalo_mapache = [ini, dur_voz]
 
     salida = trabajo / f"frase_{f.id:03d}.mp4"
@@ -228,12 +231,52 @@ def montar_frase(f: Frase, voz: Path, video: Path, cortes, excluidos, logo, tama
     with archivos.temporal(salida) as pendiente:
         subprocess.run([*cmd[:-1], str(pendiente)], check=True)
         archivos.verificar_av(pendiente, dur)
+        if _cuadros(pendiente) != round(dur * FPS):
+            raise ValueError(f"La frase {f.id} no se pudo renderizar con todos sus cuadros.")
     registro = {"dur": dur, "trozos": trozos, "firma": firma, "sha256": archivos.huella(salida),
+                "pcm_sha256": archivos.huella(audio),
                 "usadas": sorted(elector.usadas) if elector else [], "azar": elector.azar.getstate()[1] if elector else [],
                 "mapache": modo_mapache, "aviso_mapache": aviso_mapache, "intervalo_mapache": intervalo_mapache,
                 "tiempos_voz": tiempos or limites, "metodo_tiempos": metodo}
     archivos.guardar_json(trabajo / f"frase_{f.id:03d}.json", registro)
     return salida
+
+
+def _cuadros(video: Path) -> int:
+    return next(int(p.get("nb_frames", 0)) for p in archivos.medios(video)["streams"] if p["codec_type"] == "video")
+
+
+def unir_resumen(piezas, destino: Path, parar) -> Path:
+    """Encadena los cuadros exactos y codifica la voz una sola vez, sin acumular el relleno AAC."""
+    if not piezas:
+        raise ValueError("El montaje no contiene frases.")
+    tasa = 44100
+    with TemporaryDirectory(prefix="union-", dir=destino.parent) as temporal:
+        carpeta = Path(temporal)
+        lista = carpeta / "video.ffconcat"
+        audio = carpeta / "audio.wav"
+        cuadros = 0
+        lineas = []
+        pistas_pcm = []
+        for archivo, pcm, frames in piezas:
+            parar()
+            ruta = archivo.resolve().as_posix().replace("'", "'\\''")
+            lineas.extend([f"file '{ruta}'\n", f"duration {frames / FPS:.9f}\n"])
+            pistas_pcm.append((pcm, frames * tasa // FPS))
+            cuadros += frames
+        lista.write_text("".join(lineas), encoding="utf-8")
+        archivos.concatenar_pcm(pistas_pcm, audio, frecuencia=tasa, canales=2, parar=parar)
+        with archivos.temporal(destino) as pendiente:
+            cmd = ["ffmpeg", "-v", "error", "-nostdin", "-f", "concat", "-safe", "0", "-i", str(lista),
+                   "-i", str(audio), "-map", "0:v:0", "-map", "1:a:0",
+                   "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(pendiente)]
+            subprocess.run(cmd, check=True)
+            archivos.verificar_av(pendiente, cuadros / FPS)
+            if _cuadros(pendiente) != cuadros:
+                raise ValueError("La salida no contiene todos los cuadros previstos.")
+            archivos.decodificar(pendiente, "0:v:0", "0:a:0")
+            parar()
+    return destino
 
 
 def unir(partes: list[Path], destino: Path, *, comprobar=False) -> Path:

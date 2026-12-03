@@ -26,7 +26,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from . import guion as guion_mod
-from . import archivos, limpieza, lotes, montaje
+from . import animacion, archivos, limpieza, lotes, montaje
 from .config import estilo
 
 DATOS = Path(os.environ.get("RESUMEN_EDITOR_DATOS", Path.home() / "Documents" / "Resumen Editor"))
@@ -226,22 +226,31 @@ class Proyecto:
         paquete = self.leer("paquete-labs.json")
         fuente = self.dir / "cortes-mudos.mp4" if paquete else self.origen
         fondo = fondo if not paquete and fondo.exists() else None
-        firma_global = {"version": 2, "limpieza": limp, "tamano": list(tam), "mapache": opciones["mostrar_mapache"],
+        recursos_mapache = {}
+        if opciones["mostrar_mapache"]:
+            for nombre in ("giro", "interpretacion", "reacciones", "set"):
+                recurso = animacion.RECURSOS / f"{nombre}.webp"
+                recursos_mapache[nombre] = archivos.huella(recurso) if recurso.is_file() else None
+        firma_global = {"version": 5, "limpieza": limp, "tamano": list(tam), "mapache": opciones["mostrar_mapache"],
+                        "recursos_mapache": recursos_mapache,
                         "origen": archivos.huella(fuente), "fondo": archivos.huella(fondo) if fondo else None,
                         "tomas": archivos.huella(self.analisis / "tomas.json"),
                         "diagnostico": archivos.huella(self.analisis / "diagnostico.json"), "manual": manual()}
         partes = []
+        piezas = []
         recalcular = False
         for i, f in enumerate(frases):
             self.revisar_parada()
             pieza = self.dir / "trabajo" / f"frase_{f.id:03d}.mp4"
             hecha = self.dir / "trabajo" / f"frase_{f.id:03d}.json"
+            audio = self.dir / "trabajo" / f"audio_{f.id:03d}.wav"
             voz = self.dir / "voz" / f"{f.id:03d}.wav"
             firma = {"global": firma_global, "voz": archivos.huella(voz), "texto": f.texto,
                      "fuentes": f.fuentes or [list(f.fuente)], "emocion": f.emocion}
             cache = self._registro(f"trabajo/{hecha.name}")
             if (not recalcular and pieza.is_file() and cache.get("firma") == firma
-                    and cache.get("sha256") == archivos.huella(pieza) and not (solo and f.id in solo)):
+                    and cache.get("sha256") == archivos.huella(pieza) and audio.is_file()
+                    and cache.get("pcm_sha256") == archivos.huella(audio) and not (solo and f.id in solo)):
                 elector.usadas.update(cache["usadas"])
                 elector.azar.setstate((3, tuple(cache["azar"]), None))
             else:
@@ -249,10 +258,12 @@ class Proyecto:
                 montaje.montar_frase(f, voz, fuente, [], excluidos, limp["logo"], tam, self.dir / "trabajo", fondo,
                                      elector=elector, mapache=opciones["mostrar_mapache"], firma=firma,
                                      limites=self._registro(f"voz/{f.id:03d}.json").get("limites"))
+                cache = self._registro(f"trabajo/{hecha.name}")
             partes.append(pieza)
+            piezas.append((pieza, audio, round(cache["dur"] * montaje.FPS)))
             self.guardar_estado(progreso=round(100 * (i + 1) / len(frases), 2))
         self.revisar_parada()
-        montaje.unir(partes, self.dir / "resumen.mp4", comprobar=True)
+        montaje.unir_resumen(piezas, self.dir / "resumen.mp4", self.revisar_parada)
         self.revisar()
         self.preparar_lotes(partes, frases)
         self.guardar_estado(montaje_pendiente=False)

@@ -4,14 +4,13 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
-import wave
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZIP_STORED, ZipFile
 
 from . import archivos
 from .guion import cargar
-from .montaje import FPS
+from .montaje import FPS, _cuadros as montaje_cuadros
 
 MUESTRAS = 48000
 
@@ -96,19 +95,13 @@ def exportar(p, avisar, parar):
                             "-af", f"aresample={MUESTRAS},apad=whole_len={muestras},atrim=end_sample={muestras}",
                             "-ac", "1", "-c:a", "pcm_s16le", str(sonido)], check=True, capture_output=True)
             imagenes.extend(_planos_editables(frase, archivo, meta, cuadros))
-            pistas_voz.append(sonido)
+            pistas_voz.append((sonido, muestras))
             cuadros_total += cuadros
             avisar("Preparando clips editables y voz…", (i + 1) / len(frases) * 80)
         locucion = medios / wav.name
-        with wave.open(str(locucion), "wb") as salida:
-            salida.setparams((1, 2, MUESTRAS, 0, "NONE", "not compressed"))
-            for pista in pistas_voz:
-                parar()
-                with wave.open(str(pista), "rb") as origen:
-                    if (origen.getnchannels(), origen.getsampwidth(), origen.getframerate()) != (1, 2, MUESTRAS):
-                        raise ValueError(f"Formato WAV inesperado en {pista.name}.")
-                    while datos := origen.readframes(MUESTRAS):
-                        salida.writeframesraw(datos)
+        archivos.concatenar_pcm(pistas_voz, locucion, frecuencia=MUESTRAS, canales=1, parar=parar)
+        if montaje_cuadros(final) != cuadros_total:
+            raise ValueError("El MP4 y la línea editable no contienen la misma cantidad de cuadros. Reanuda el montaje.")
         if abs(archivos.duracion_pista(archivos.medios(locucion), "audio") - cuadros_total / FPS) > 0.03:
             raise ValueError("El WAV editable no cubre la línea de tiempo completa.")
         archivos.decodificar(locucion, "0:a:0")
