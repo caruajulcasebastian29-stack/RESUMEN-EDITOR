@@ -38,6 +38,16 @@ jobs:
           Expand-Archive rh.zip rh
           (Get-ChildItem rh -Directory | Select-Object -First 1).FullName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           'RE_EXIGIR_RHUBARB=1' | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Preparar voz local de prueba en Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m pip install piper-tts==1.8.0
+          Invoke-WebRequest https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-es_ES-davefx-medium.tar.bz2 -OutFile piper.tar.bz2
+          tar.exe -xf piper.tar.bz2
+          "RE_VOZ_PIPER=$PWD/vits-piper-es_ES-davefx-medium" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Preparar FFmpeg en Linux
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y ffmpeg

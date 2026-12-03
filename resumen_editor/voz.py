@@ -153,6 +153,41 @@ class VozGenerica:
         return destino
 
 
+class VozPiper:
+    """Voz española provisional con el motor Piper y fonetizador local."""
+
+    def __init__(self, carpeta_modelo: Path):
+        try:
+            from piper import PiperVoice
+        except ImportError as error:
+            raise RuntimeError("Falta Piper. Instala la versión de Resumen Editor que incluye la voz local.") from error
+        onnx = next(carpeta_modelo.glob("*.onnx"))
+        self.voz = PiperVoice.load(onnx)
+
+    def generar(self, f: Frase, destino: Path) -> Path:
+        from piper import SynthesisConfig
+
+        if not f.hablado:
+            raise ValueError(f"La frase {f.id} está vacía después de quitar las marcas.")
+        escala = {"lenta": 1.15, "normal": 1, "rapida": 0.89}.get(f.velocidad, 1)
+        if f.rata:
+            escala *= 0.91
+        cfg = SynthesisConfig(length_scale=escala, normalize_audio=True)
+        self.limites = []
+        muestras = 0
+        with wave.open(str(destino), "wb") as audio:
+            for bloque in self.voz.synthesize(f.hablado, syn_config=cfg):
+                if not muestras:
+                    audio.setparams((bloque.sample_channels, bloque.sample_width, bloque.sample_rate, 0, "NONE", "not compressed"))
+                audio.writeframesraw(bloque.audio_int16_bytes)
+                muestras += len(bloque.audio_int16_bytes) // (bloque.sample_width * bloque.sample_channels)
+                self.limites.append(muestras / bloque.sample_rate)
+            if not muestras:
+                raise RuntimeError(f"Piper no generó audio para la frase {f.id}.")
+        self.limites = self.limites[:-1]
+        return destino
+
+
 class VozPrueba:
     """Voz local provisional para probar el montaje sin internet."""
 
@@ -171,6 +206,8 @@ class VozPrueba:
         import soundfile as sf
         velocidad = 1.15 if f.rata else 1.0
         audio = self.tts.generate(f.hablado, sid=0, speed=velocidad)
+        if len(audio.samples) == 0 or not audio.sample_rate:
+            raise RuntimeError("El motor de prueba no pudo fonetizar la frase. Usa Piper local.")
         destino.parent.mkdir(parents=True, exist_ok=True)
         tmp = destino.with_suffix(".raw.wav")
         sf.write(str(tmp), np.asarray(audio.samples), audio.sample_rate)

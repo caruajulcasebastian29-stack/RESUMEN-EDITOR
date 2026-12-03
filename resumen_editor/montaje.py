@@ -140,7 +140,7 @@ def _audio_frase(f: Frase, voz: Path, dur: float, trabajo: Path, fondo: Path | N
 
 
 def montar_frase(f: Frase, voz: Path, video: Path, cortes, excluidos, logo, tamano, trabajo: Path,
-                 fondo: Path | None = None, elector=None, mapache: bool = False, firma=None) -> Path:
+                 fondo: Path | None = None, elector=None, mapache: bool = False, firma=None, limites=None) -> Path:
     """Arma una frase. Con `elector` (cerebro.cortes.Elector) las tomas se eligen por contenido;
     sin él se usa el reparto por tiempo antiguo. El mapache solo se pone si `mapache` es True:
     hasta tener la animación real no se muestra (Jhon rechazó la imagen fija)."""
@@ -153,9 +153,11 @@ def montar_frase(f: Frase, voz: Path, video: Path, cortes, excluidos, logo, tama
     if elector and dur_voz > 1.5:
         from .cerebro import tiempos_voz
         tiempos = tiempos_voz.medir(voz, f.hablado, dur_voz)
+    metodo = "whisper" if tiempos else "segmentos de Piper" if limites else "estimación"
     if elector is not None:
         fuentes = [tuple(x) for x in getattr(f, "fuentes", None) or [f.fuente]]
-        trozos = elector.elegir(fuentes, f.hablado, dur_voz, reservar=not getattr(f, "fuentes", None), tiempos=tiempos)
+        trozos = elector.elegir(fuentes, f.hablado, dur_voz, reservar=not getattr(f, "fuentes", None),
+                                tiempos=tiempos or limites)
     else:
         trozos = elegir_planos(f.fuente, dur, cortes, excluidos)
     base = trabajo / f"base_{f.id:03d}.mp4"
@@ -227,7 +229,7 @@ def montar_frase(f: Frase, voz: Path, video: Path, cortes, excluidos, logo, tama
     registro = {"dur": dur, "trozos": trozos, "firma": firma, "sha256": archivos.huella(salida),
                 "usadas": sorted(elector.usadas) if elector else [], "azar": elector.azar.getstate()[1] if elector else [],
                 "mapache": modo_mapache, "aviso_mapache": aviso_mapache,
-                "tiempos_voz": tiempos, "metodo_tiempos": "whisper" if tiempos else "estimación"}
+                "tiempos_voz": tiempos or limites, "metodo_tiempos": metodo}
     archivos.guardar_json(trabajo / f"frase_{f.id:03d}.json", registro)
     return salida
 

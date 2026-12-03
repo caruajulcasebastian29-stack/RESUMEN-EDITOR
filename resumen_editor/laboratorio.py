@@ -8,9 +8,65 @@ import subprocess
 from collections import Counter
 from pathlib import Path
 
+import numpy as np
+
 from . import archivos
 
 FPS_LABS = 30
+
+
+def comprobar_voz(mp4: Path, wav: Path, duracion: float) -> None:
+    """Compara ventanas de audio sin exigir que PCM y AAC tengan los mismos bytes."""
+    tasa = 8000
+    ventana = min(1.6, duracion / 4)
+    margen = round(tasa * 0.045)
+
+    def leer(ruta, desde):
+        salida = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-ss", str(desde), "-i", str(ruta),
+                                "-map", "0:a:0", "-t", str(ventana), "-ac", "1", "-ar", str(tasa),
+                                "-f", "f32le", "-"], capture_output=True, check=True)
+        return np.frombuffer(salida.stdout, dtype="<f4")
+
+    comparadas = 0
+    for fraccion in (0.18, 0.42, 0.68, 0.85):
+        desde = min(duracion - ventana, duracion * fraccion)
+        a, b = leer(mp4, desde), leer(wav, desde)
+        n = min(len(a), len(b))
+        if n <= 2 * margen:
+            continue
+        a, b = a[:n], b[:n]
+        central = b[margen:-margen].copy()
+        central -= central.mean()
+        if np.linalg.norm(central) < 1e-3:
+            continue
+        a = a - a.mean()
+        correlacion = np.correlate(a, central, mode="valid")
+        mejor = int(np.argmax(correlacion))
+        escala = np.linalg.norm(a[mejor:mejor + len(central)]) * np.linalg.norm(central)
+        if escala <= 0 or float(correlacion[mejor] / escala) < 0.70:
+            raise ValueError(f"El WAV provisional no coincide con el audio del MP4 en {desde:.1f} s.")
+        comparadas += 1
+    if not comparadas:
+        raise ValueError("No se encontró una ventana con voz para comprobar el WAV provisional.")
+
+
+def comprobar_cortes(mp4: Path, cortes: Path, duracion: float) -> None:
+    filtro = "crop=iw:ih*0.72:0:0,scale=64:36,format=gray"
+
+    def ver(ruta, segundos):
+        r = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-ss", str(segundos), "-i", str(ruta),
+                            "-map", "0:v:0", "-frames:v", "1", "-vf", filtro, "-f", "rawvideo", "-"],
+                           capture_output=True, check=True)
+        return np.frombuffer(r.stdout, dtype=np.uint8).astype(np.float32)
+
+    errores = []
+    for fraccion in (0.15, 0.35, 0.60, 0.85):
+        a, b = ver(mp4, fraccion * duracion), ver(cortes, fraccion * duracion)
+        if a.size != 64 * 36 or b.size != a.size:
+            raise ValueError("No se pudieron leer los fotogramas de los cortes mudos.")
+        errores.append(float(np.mean(np.abs(a - b))) / 255)
+    if sum(x < 0.10 for x in errores) < 3:
+        raise ValueError("Los cortes mudos no coinciden con la imagen del resumen.")
 
 
 def _numero(valor) -> float:
@@ -60,12 +116,17 @@ def importar(proyecto, mapa: Path, voz: Path, guion: Path, cortes: Path | None =
     original = archivos.medios(voz)
     if abs(archivos.duracion_pista(original, "audio") - plan["duracion"]) > 0.12:
         raise ValueError("El WAV provisional y el mapa tienen duraciones diferentes.")
+    comprobar_voz(p.origen, voz, duracion)
     if not guion.stat().st_size:
         raise ValueError("El guion está vacío.")
     if voz_mapa:
         tiempos = json.loads(voz_mapa.read_text(encoding="utf-8-sig"))
         if plan["voz_revision"] and tiempos.get("runId") != plan["voz_revision"]:
             raise ValueError("El mapa de voz no corresponde a la revisión del montaje.")
+        if guion.suffix == ".json" and tiempos.get("scriptRevision"):
+            revision = json.loads(guion.read_text(encoding="utf-8-sig")).get("revision")
+            if revision and revision != tiempos["scriptRevision"]:
+                raise ValueError("El guion no corresponde a la revisión de la voz provisional.")
         plan["voz_segmentos"] = tiempos.get("segments", [])
         shutil.copy2(voz_mapa, p.dir / "mapa-voz-labs.json")
     shutil.copy2(mapa, p.dir / "mapa-original-labs.json")
@@ -77,6 +138,7 @@ def importar(proyecto, mapa: Path, voz: Path, guion: Path, cortes: Path | None =
         if (any(x["codec_type"] == "audio" for x in d["streams"])
                 or abs(archivos.duracion_pista(d, "video") - duracion) > 0.12):
             raise ValueError("Los cortes deben estar mudos y cubrir todo el intervalo del montaje.")
+        comprobar_cortes(p.origen, cortes, duracion)
         shutil.copy2(cortes, destino)
     else:
         with archivos.temporal(destino) as tmp:

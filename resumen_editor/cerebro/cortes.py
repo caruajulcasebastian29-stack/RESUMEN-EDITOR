@@ -15,7 +15,7 @@ import math
 import random
 import re
 
-MALOS = {"negro", "toma_repetida"}
+MALOS = {"negro", "toma_repetida", "fuera_de_evidencia"}
 NO_PELICULA = {"pantalla_negra", "autopromocion", "tarjeta_texto", "otro"}
 
 

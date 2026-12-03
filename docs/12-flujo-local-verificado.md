@@ -3,8 +3,8 @@
 ## Preparación
 
 La app ejecuta FFmpeg, FFprobe y Rhubarb desde su instalación. Ollama usa los modelos locales
-configurados en Ajustes. Para una instalación nueva, la voz inicial es Piper en español, ejecutado
-con sherpa-onnx. La primera generación descarga ese modelo y las siguientes lo reutilizan. La
+configurados en Ajustes. Para una instalación nueva, la voz inicial es Piper en español. La
+primera generación descarga ese modelo y las siguientes lo reutilizan. La
 voz es provisional hasta aprobar una interpretación para el mapache.
 
 | Herramienta | Uso |

@@ -175,7 +175,7 @@ class Proyecto:
         a = ajustes()
         if a["motor_voz"] == "piper":
             from .cerebro import modelos
-            return voz.VozPrueba(modelos.ruta("piper_es", aviso=self._aviso("voz")))
+            return voz.VozPiper(modelos.ruta("piper_es", aviso=self._aviso("voz")))
         if a["motor_voz"] == "gemini" and a["clave_gemini"]:
             return voz.VozGemini(a["clave_gemini"], a["voz_base"])
         if a["motor_voz"] == "prueba":
@@ -186,7 +186,7 @@ class Proyecto:
         self.guardar_estado(paso="voz", mensaje="Grabando la voz…", progreso=0)
         motor = None
         opciones = ajustes()
-        perfil = {k: opciones[k] for k in ("motor_voz", "acento", "voz_base")}
+        perfil = {"version": 2, **{k: opciones[k] for k in ("motor_voz", "acento", "voz_base")}}
         _, frases = guion_mod.cargar(self.dir / "guion.json")
         for i, f in enumerate(frases):
             destino = self.dir / "voz" / f"{f.id:03d}.wav"
@@ -205,7 +205,8 @@ class Proyecto:
                 motor.generar(f, temporal)
                 archivos.duracion_pista(archivos.medios(temporal), "audio")
                 archivos.decodificar(temporal, "0:a:0")
-            self.escribir(registro, {"firma": firma, "sha256": archivos.huella(destino)})
+            self.escribir(registro, {"firma": firma, "sha256": archivos.huella(destino),
+                                     "limites": getattr(motor, "limites", [])})
             self.guardar_estado(progreso=round(100 * (i + 1) / len(frases), 2))
 
     def _elector(self, excluidos=()):
@@ -246,7 +247,8 @@ class Proyecto:
             else:
                 recalcular = True
                 montaje.montar_frase(f, voz, fuente, [], excluidos, limp["logo"], tam, self.dir / "trabajo", fondo,
-                                     elector=elector, mapache=opciones["mostrar_mapache"], firma=firma)
+                                     elector=elector, mapache=opciones["mostrar_mapache"], firma=firma,
+                                     limites=self._registro(f"voz/{f.id:03d}.json").get("limites"))
             partes.append(pieza)
             self.guardar_estado(progreso=round(100 * (i + 1) / len(frases), 2))
         self.revisar_parada()

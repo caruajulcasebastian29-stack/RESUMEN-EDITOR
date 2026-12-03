@@ -27,7 +27,9 @@ def _normal(texto):
 
 
 def medir(wav, texto, duracion):
-    modelo = modelos.CARPETA / modelos.CATALOGO["whisper"][1]
+    # El Whisper normal sirve para transcribir. Sus pesos no necesariamente
+    # exponen el tensor de atención requerido para medir palabras.
+    modelo = modelos.CARPETA / "sherpa-onnx-whisper-con-atencion"
     if not modelos._completo(modelo, "whisper") or duracion < 0.7:
         return None
     salida = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-i", str(wav), "-ar", "16000", "-ac", "1",

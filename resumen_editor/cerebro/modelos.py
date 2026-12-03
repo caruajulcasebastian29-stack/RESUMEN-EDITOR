@@ -45,8 +45,8 @@ def _completo(ruta: Path, nombre: str) -> bool:
     if nombre == "whisper":
         return all(any(util(p) for p in ruta.glob(f"*{parte}*.{extension}"))
                    for parte, extension in (("encoder", "onnx"), ("decoder", "onnx"), ("tokens", "txt")))
-    if nombre == "piper_es" and (not (ruta / "tokens.txt").is_file() or not (ruta / "espeak-ng-data").is_dir()):
-        return False
+    if nombre == "piper_es":
+        return any(util(p) and p.with_suffix(".onnx.json").is_file() for p in ruta.glob("*.onnx"))
     return any(util(p) for p in ruta.glob("**/*.onnx"))
 
 

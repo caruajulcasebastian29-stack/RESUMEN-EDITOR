@@ -197,6 +197,16 @@ class Editor(unittest.TestCase):
         archivos.verificar_av(resultado)
         self.assertTrue((self.dir / "mapache_001.mov").is_file())
 
+    def test_piper_en_espanol(self):
+        if not os.environ.get("RE_VOZ_PIPER"):
+            self.skipTest("La voz local se prueba con la descarga de Windows")
+        from resumen_editor.voz import VozPiper
+        narrador = VozPiper(Path(os.environ["RE_VOZ_PIPER"]))
+        frase, _ = interpretar(1, "¿Quién espera a Víctor? Victoria está en el salón.", (0, 5), False)
+        wav = narrador.generar(frase, self.dir / "voz-piper.wav")
+        self.assertGreater(archivos.duracion_pista(archivos.medios(wav), "audio"), 1)
+        archivos.decodificar(wav, "0:a:0")
+
 
 if __name__ == "__main__":
     unittest.main()
