@@ -7,6 +7,8 @@ from __future__ import annotations
 import json
 import shutil
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from uuid import uuid4
 import threading
 import webbrowser
 
@@ -16,7 +18,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
-from . import proyecto as P
+from . import archivos, laboratorio, proyecto as P
 from .config import RAIZ
 from .turno import TURNO as _turno, turno
 
@@ -52,14 +54,52 @@ def proyectos():
 
 @app.post("/api/proyectos")
 async def nuevo(video: UploadFile = File(...)):
-    temporal = P.DATOS / "subidas" / video.filename
-    temporal.parent.mkdir(parents=True, exist_ok=True)
-    with temporal.open("wb") as f:
-        shutil.copyfileobj(video.file, f)
-    p = P.Proyecto.crear(temporal)
-    temporal.unlink(missing_ok=True)
+    P.DATOS.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=P.DATOS) as carpeta:
+        temporal = _guardar_subida(Path(carpeta), video, "video")
+        try:
+            archivos.duracion_pista(archivos.medios(temporal), "video")
+        except Exception as error:
+            raise HTTPException(422, "El archivo no tiene una pista de video válida.") from error
+        p = P.Proyecto.crear(temporal, _nombre_subida(video), mover=True)
     _abiertos[p.dir.name] = p
     p.correr_todo()
+    return {"nombre": p.dir.name}
+
+
+def _nombre_subida(archivo: UploadFile) -> str:
+    return Path((archivo.filename or "Video").replace("\\", "/")).stem[:140]
+
+
+def _guardar_subida(carpeta: Path, archivo: UploadFile, nombre: str) -> Path:
+    original = Path((archivo.filename or "").replace("\\", "/")).name
+    extension = Path(original).suffix.lower()
+    if len(extension) > 12:
+        raise HTTPException(422, "La extensión del archivo es inválida.")
+    destino = carpeta / (nombre + extension)
+    with destino.open("wb") as salida:
+        shutil.copyfileobj(archivo.file, salida)
+    return destino
+
+
+@app.post("/api/proyectos/labs")
+def nuevo_labs(video: UploadFile = File(...), mapa: UploadFile = File(...), voz: UploadFile = File(...),
+               guion: UploadFile = File(...), cortes: UploadFile | None = File(None),
+               mapa_voz: UploadFile | None = File(None), resultado: UploadFile | None = File(None)):
+    P.DATOS.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=P.DATOS) as carpeta:
+        carpeta = Path(carpeta)
+        video_local = _guardar_subida(carpeta, video, "video")
+        datos = [_guardar_subida(carpeta, archivo, campo) if archivo else None for campo, archivo in
+                 (("mapa", mapa), ("voz", voz), ("guion", guion), ("cortes", cortes), ("mapa-voz", mapa_voz),
+                  ("resultado", resultado))]
+        p = P.Proyecto.crear(video_local, _nombre_subida(video), mover=True)
+        try:
+            laboratorio.importar(p, *datos)
+        except Exception as error:
+            p.eliminar()
+            raise HTTPException(422, f"No se pudo importar el paquete de Labs. {error}") from error
+    _abiertos[p.dir.name] = p
     return {"nombre": p.dir.name}
 
 
@@ -69,7 +109,7 @@ def estado(nombre: str):
     mapa = p.leer("entender/mapa.json")
     e = p.estado()
     e["interrumpido"] = (not p.trabajando and not e.get("error") and not e.get("detenido")
-                         and e.get("paso") not in ("lotes", "creado") and (e.get("progreso") or 0) < 100)
+                          and e.get("paso") not in ("lotes", "creado", "auditoria"))
     return {"estado": e, "trabajando": p.trabajando, "limpieza": p.leer("limpieza.json"), "guion": p.leer("guion.json"),
             "lotes": p.leer("lotes.json", []), "diagnostico": p.leer("entender/diagnostico.json"),
             "pelicula": (mapa or {}).get("pelicula"), "revision": p.leer("revision.json")}
@@ -80,6 +120,26 @@ def continuar(nombre: str):
     p = _p(nombre)
     p.guardar_estado(error=None, detenido=False)
     p.correr_todo()
+    return {"ok": True}
+
+
+@app.post("/api/proyectos/{nombre}/frases/{numero}")
+def editar_frase(nombre: str, numero: int, texto: str = Form(...)):
+    p = _p(nombre)
+    if p.trabajando or ((ex := _exportes.get(nombre)) and ex["hilo"].is_alive()):
+        raise HTTPException(409, "Pausa el trabajo antes de editar el guion.")
+    texto = texto.strip()
+    if not texto or len(texto) > 1200:
+        raise HTTPException(422, "Escribe entre 1 y 1200 caracteres para la frase.")
+    guion = p.leer("guion.json", {})
+    frase = next((f for f in guion.get("frases", []) if f["id"] == numero), None)
+    if frase is None:
+        raise HTTPException(404, "No se encontró esa frase.")
+    if texto != frase["texto"]:
+        frase["texto"] = texto
+        p.escribir("guion.json", guion)
+        p.guardar_estado(mensaje="Guion actualizado. Pulsa Reanudar para regenerar la voz y el montaje necesario.",
+                         montaje_pendiente=True, detenido=True, error=None)
     return {"ok": True}
 
 
@@ -105,9 +165,15 @@ def eliminar(nombre: str):
 def alternar_excluido(nombre: str, i: int):
     """Jhon desmarca (o vuelve a marcar) un tramo que la app creyó publicidad."""
     p = _p(nombre)
+    if p.trabajando:
+        raise HTTPException(409, "Pausa el montaje antes de cambiar los tramos excluidos.")
     limp = p.leer("limpieza.json")
+    if not limp or not 0 <= i < len(limp["excluidos"]):
+        raise HTTPException(404, "Ese tramo excluido no existe.")
     limp["excluidos"][i]["desmarcado"] = not limp["excluidos"][i].get("desmarcado", False)
     p.escribir("limpieza.json", limp)
+    p.guardar_estado(mensaje="Cambiaste los tramos excluidos. Pulsa Reanudar para actualizar el montaje.",
+                     montaje_pendiente=True, detenido=True)
     return limp
 
 
@@ -145,6 +211,10 @@ _exportes: dict[str, dict] = {}
 @app.post("/api/proyectos/{nombre}/exportar")
 def exportar(nombre: str, formato: str = Form("youtube"), partes: int = Form(1)):
     p = _p(nombre)
+    if formato not in {"youtube", "tiktok", "editable"}:
+        raise HTTPException(422, "El formato de exportación no es válido.")
+    if p.trabajando or p.estado().get("montaje_pendiente"):
+        raise HTTPException(409, "Termina de actualizar el montaje antes de exportar.")
     ex = _exportes.get(nombre)
     if ex and ex["hilo"].is_alive():
         raise HTTPException(409, "Ya está exportando; espera o cancélalo.")
@@ -158,7 +228,8 @@ def exportar(nombre: str, formato: str = Form("youtube"), partes: int = Form(1))
     def trabajo():
         try:
             salidas = p.exportar(formato, ex["estado"]["partes"], aviso=aviso, parar=parar)
-            ex["estado"].update(mensaje="Listo", progreso=100, archivos=[str(x) for x in salidas], error=None)
+            ex["estado"].update(mensaje="Listo", progreso=100, archivos=[str(x) for x in salidas],
+                                descargas=[x.relative_to(p.dir).as_posix() for x in salidas], error=None)
         except P.Cancelado:
             ex["estado"].update(mensaje="Exportación cancelada.", progreso=0, cancelado=True)
         except Exception as e:
@@ -217,6 +288,7 @@ def cambiar_ajustes(clave_gemini: str = Form(""), motor_voz: str = Form("generic
 @app.get("/api/salud")
 def salud():
     from .cerebro import ia
+    from . import animacion
     ok_ollama = ia.disponible()
     faltan = []
     if ok_ollama:
@@ -228,6 +300,7 @@ def salud():
     except Exception:
         libre = None
     return {"ollama": ok_ollama, "modelos_faltantes": faltan, "ffmpeg": shutil.which("ffmpeg") is not None,
+            "ffprobe": shutil.which("ffprobe") is not None, "rhubarb": bool(animacion.ejecutable()),
             "complementos": complementos.estado(), "disco_libre_gb": libre,
             "descargando": _descarga["hilo"] is not None and _descarga["hilo"].is_alive(),
             "descarga": _descarga["estado"]}
@@ -297,7 +370,8 @@ def _estado_ref(**campos):
     ruta.parent.mkdir(parents=True, exist_ok=True)
     e = json.loads(ruta.read_text(encoding="utf-8")) if ruta.exists() else {}
     e.update(campos)
-    ruta.write_text(json.dumps(e, ensure_ascii=False), encoding="utf-8")
+    if campos:
+        archivos.guardar_json(ruta, e)
     return e
 
 
@@ -306,7 +380,7 @@ def referencias():
     from .cerebro import aprender
     fichas = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(aprender.FICHAS.glob("*/ficha.json"))]
     # también los que quedaron a medias (detenidos o con error), para poder quitarlos
-    a_medias = [{"video": d.name, "puede_reanudar": _video_de(d.name) is not None}
+    a_medias = [{"video": d.name, **_ref_meta(d.name), "puede_reanudar": _video_de(d.name) is not None}
                 for d in sorted(aprender.FICHAS.glob("*")) if d.is_dir() and not (d / "ficha.json").exists()]
     estado = _estado_ref()
     estado["trabajando"] = _ref["hilo"] is not None and _ref["hilo"].is_alive()
@@ -323,6 +397,7 @@ def referencias():
 
 
 _ref = {"hilo": None, "parar": threading.Event()}
+_guardia_ref = threading.Lock()
 # la tarjeta de 4 GB solo aguanta un trabajo de IA a la vez: el turno se comparte (ver turno.py)
 
 
@@ -334,6 +409,30 @@ def _video_de(video_id: str):
         if aprender.ident(v) == video_id:
             return v
     return None
+
+
+def _ref_meta(video_id: str, **nuevos):
+    from .cerebro import aprender
+    ruta = aprender.FICHAS / video_id / "referencia.json"
+    if not ruta.is_file():
+        return {}
+    datos = json.loads(ruta.read_text(encoding="utf-8"))
+    if nuevos:
+        datos.update(nuevos)
+        archivos.guardar_json(ruta, datos)
+    return datos
+
+
+def _siguiente_ref():
+    from .cerebro import aprender
+    candidatos = []
+    for ruta in aprender.FICHAS.glob("*/referencia.json"):
+        meta = _ref_meta(ruta.parent.name)
+        if meta.get("estado") == "en cola":
+            video = _video_de(ruta.parent.name)
+            if video:
+                candidatos.append((meta["hora"], video))
+    return min(candidatos, default=(None, None))[1]
 
 
 REINTENTOS = 3          # veces que un trabajo largo se reintenta solo antes de pedir ayuda
@@ -376,24 +475,38 @@ def _empezar_estudio(destino) -> None:
             raise P.Cancelado()
         _estado_ref(mensaje="Esperando su turno (la IA está ocupada con otra tarea)…")
 
-    def hacer():
-        with turno(revisar=esperando):
-            _estado_ref(mensaje="Empezando")
-            aprender.aprender(destino, aviso=aviso)
-
     def trabajo():
-        try:
-            _estado_ref(video=destino.name, video_id=aprender.ident(destino), error=None, detalle=None,
-                        mensaje="Empezando", pausado=False)
-            _con_reintentos(hacer, lambda m: _estado_ref(mensaje=m), _ref["parar"])
-            _estado_ref(mensaje=f"Aprendido: {destino.name}. Ahora repasa lo nuevo.", progreso=100)
-            _repasar()
-        except P.Cancelado:
-            _estado_ref(mensaje=f"En pausa: {destino.name}. Lo ya estudiado está guardado; pulsa «Reanudar» para seguir.",
-                        pausado=True)
-        except Exception as e:
-            import traceback
-            _estado_ref(error=str(e), detalle=traceback.format_exc()[-1500:])
+        actual = destino
+        while actual:
+            ident = aprender.ident(actual)
+            meta = _ref_meta(ident, estado="analizando")
+            titulo = meta.get("archivo", actual.name)
+
+            def hacer():
+                with turno(revisar=esperando):
+                    _estado_ref(mensaje="Empezando")
+                    aprender.aprender(actual, aviso=aviso)
+
+            try:
+                _estado_ref(video=titulo, video_id=ident, error=None, detalle=None,
+                            mensaje="Empezando", pausado=False, progreso=0)
+                _con_reintentos(hacer, lambda m: _estado_ref(mensaje=m), _ref["parar"])
+                _ref_meta(ident, estado="para revisar")
+                _estado_ref(mensaje=f"Análisis completo: {titulo}", progreso=100)
+                if not meta:
+                    _repasar()
+            except P.Cancelado:
+                _ref_meta(ident, estado="en pausa")
+                _estado_ref(mensaje=f"En pausa: {titulo}. Pulsa «Reanudar» para continuar.", pausado=True)
+                return
+            except Exception as e:
+                import traceback
+                _ref_meta(ident, estado="error", error=str(e))
+                _estado_ref(error=str(e), detalle=traceback.format_exc()[-1500:])
+            with _guardia_ref:
+                actual = _siguiente_ref()
+                if actual is None:
+                    _ref["hilo"] = None
     _ref["hilo"] = threading.Thread(target=trabajo, daemon=True)
     _ref["hilo"].start()
 
@@ -432,7 +545,27 @@ def informe_referencia(video_id: str):
             "momentos": [m for v in narr.get("ventanas", []) for m in v.get("momentos", [])][:60],
             "gancho": narr.get("gancho"),
             "tonos": [v.get("tono") for v in narr.get("ventanas", []) if v.get("tono")][:20],
-            "memoria": ejemplos}
+            "memoria": ejemplos, "propuestas": leer("propuestas.json", [])}
+
+
+@app.post("/api/referencias/{video_id}/tecnicas/{numero}")
+def decidir_tecnica(video_id: str, numero: int, accion: str = Form(...)):
+    from .cerebro import aprender
+    carpeta = (aprender.FICHAS / video_id).resolve()
+    propuestas = carpeta / "propuestas.json"
+    if carpeta.parent != aprender.FICHAS.resolve() or not propuestas.is_file():
+        raise HTTPException(404, "No se encontró el análisis de esa referencia.")
+    if accion not in {"usar", "descartar", "pendiente"}:
+        raise HTTPException(422, "Elige Usar o Descartar.")
+    with _guardia_ref:
+        filas = json.loads(propuestas.read_text(encoding="utf-8"))
+        fila = next((f for f in filas if f["id"] == numero), None)
+        if not fila:
+            raise HTTPException(404, "No se encontró esa técnica.")
+        fila["estado"] = accion
+        archivos.guardar_json(propuestas, filas)
+        aprender.actualizar_manual()
+    return fila
 
 
 @app.post("/api/referencias/pausar")
@@ -467,17 +600,27 @@ def quitar_referencia(video_id: str):
 
 
 @app.post("/api/referencias")
-async def nueva_referencia(video: UploadFile = File(...)):
-    from .cerebro import aprender
-    if _ref["hilo"] is not None and _ref["hilo"].is_alive():
-        raise HTTPException(409, "Ya está estudiando otro video; espera o deténlo.")
-    destino = aprender.DATOS / "referencias_videos" / video.filename
+def nueva_referencia(video: UploadFile = File(...), foco: str = Form("todo")):
+    from .cerebro import aprender, reglas_referencia
+    from time import time_ns
+    if foco not in reglas_referencia.FOCOS:
+        raise HTTPException(422, "El área de estudio no es válida.")
+    id_ = uuid4().hex
+    destino = aprender.DATOS / "referencias_videos" / (id_ + ".mp4")
     destino.parent.mkdir(parents=True, exist_ok=True)
-    with destino.open("wb") as f:
-        shutil.copyfileobj(video.file, f)
-
-    _empezar_estudio(destino)
-    return {"ok": True}
+    with archivos.temporal(destino) as parcial:
+        with parcial.open("wb") as f:
+            shutil.copyfileobj(video.file, f)
+        try:
+            archivos.duracion_pista(archivos.medios(parcial), "video")
+        except Exception as error:
+            raise HTTPException(422, "El MP4 de referencia no se puede leer.") from error
+    with _guardia_ref:
+        archivos.guardar_json(aprender.FICHAS / id_ / "referencia.json",
+                              {"archivo": _nombre_subida(video), "foco": foco, "estado": "en cola", "hora": time_ns()})
+        if not _ref["hilo"] or not _ref["hilo"].is_alive():
+            _empezar_estudio(_siguiente_ref())
+    return {"ok": True, "id": id_}
 
 
 # ---------- estudio: la IA estudia todo lo que sabe, se examina y crea su modelo propio ----------

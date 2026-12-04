@@ -1,0 +1,65 @@
+name: Verificar Resumen Editor
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verificar-editor-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  piloto:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Instalar dependencias de las pruebas
+        run: python -m pip install "fastapi" "httpx" "python-multipart" "numpy" "pillow" "opentimelineio"
+      - name: Preparar herramientas en Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          Invoke-WebRequest https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip -OutFile ff.zip
+          Expand-Archive ff.zip ff
+          $ffmpeg = Join-Path (Get-ChildItem ff -Directory | Select-Object -First 1).FullName bin
+          $ffmpeg | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          Invoke-WebRequest https://github.com/DanielSWolf/rhubarb-lip-sync/releases/download/v1.14.0/Rhubarb-Lip-Sync-1.14.0-Windows.zip -OutFile rh.zip
+          Expand-Archive rh.zip rh
+          (Get-ChildItem rh -Directory | Select-Object -First 1).FullName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          'RE_EXIGIR_RHUBARB=1' | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Preparar voz local de prueba en Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m pip install piper-tts==1.8.0
+          Invoke-WebRequest https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-es_ES-davefx-medium.tar.bz2 -OutFile piper.tar.bz2
+          tar.exe -xf piper.tar.bz2
+          "RE_VOZ_PIPER=$PWD/vits-piper-es_ES-davefx-medium" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Preparar FFmpeg en Linux
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Comprobar sintaxis Python
+        run: python -m compileall -q resumen_editor pruebas
+      - name: Probar importación, continuación y render
+        run: python -m unittest -v pruebas.test_flujo_editor
+
+  instalador:
+    needs: piloto
+    permissions:
+      contents: write
+    uses: ./.github/workflows/instalador.yml
+    with:
+      solo_prueba: true

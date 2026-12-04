@@ -5,9 +5,13 @@ Se guardan en la carpeta de datos de la app; si ya están, no se vuelven a bajar
 from __future__ import annotations
 
 import os
+import shutil
 import tarfile
+import threading
 import urllib.request
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from uuid import uuid4
 
 CARPETA = Path(os.environ.get("RESUMEN_EDITOR_MODELOS", Path.home() / "modelos"))
 BASE = "https://github.com/k2-fsa/sherpa-onnx/releases/download"
@@ -26,26 +30,62 @@ CATALOGO = {
     # caras en pantalla, para saber si la toma es primer plano o plano general (OpenCV, YuNet)
     "caras": ("https://media.githubusercontent.com/media/opencv/opencv_zoo/main/models/face_detection_yunet/"
               "face_detection_yunet_2023mar.onnx", "face_detection_yunet_2023mar.onnx"),
+    "piper_es": (f"{BASE}/tts-models/vits-piper-es_ES-davefx-medium.tar.bz2", "vits-piper-es_ES-davefx-medium"),
 }
+
+_descarga = threading.Lock()
+
+
+def _completo(ruta: Path, nombre: str) -> bool:
+    def util(p):
+        return p.is_file() and p.stat().st_size > 1024
+
+    if ruta.is_file():
+        return util(ruta)
+    if nombre == "whisper":
+        return all(any(util(p) for p in ruta.glob(f"*{parte}*.{extension}"))
+                   for parte, extension in (("encoder", "onnx"), ("decoder", "onnx"), ("tokens", "txt")))
+    if nombre == "piper_es":
+        return any(util(p) and p.with_suffix(".onnx.json").is_file() for p in ruta.glob("*.onnx"))
+    return any(util(p) for p in ruta.glob("**/*.onnx"))
 
 
 def ruta(nombre: str, aviso=None) -> Path:
     url, final = CATALOGO[nombre]
     destino = CARPETA / final
-    if destino.exists():
-        return destino
-    CARPETA.mkdir(parents=True, exist_ok=True)
-    temporal = CARPETA / (Path(url).name + ".parcial")
-
     def progreso(bloques, tam, total):
         if aviso and total > 0:
             aviso(f"Descargando modelo {nombre}", min(100, 100 * bloques * tam / total))
 
-    urllib.request.urlretrieve(url, temporal, progreso)
-    if url.endswith(".tar.bz2"):
-        with tarfile.open(temporal) as t:
-            t.extractall(CARPETA, filter="data")
-        temporal.unlink()
-    else:
-        temporal.rename(destino)
+    with _descarga:
+        if _completo(destino, nombre):
+            return destino
+        CARPETA.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(prefix="modelo-", dir=CARPETA) as carpeta:
+            carpeta = Path(carpeta)
+            temporal = carpeta / "descarga"
+            urllib.request.urlretrieve(url, temporal, progreso)
+            if url.endswith(".tar.bz2"):
+                with tarfile.open(temporal) as t:
+                    t.extractall(carpeta, filter="data")
+            else:
+                temporal.rename(carpeta / final)
+            nuevo = carpeta / final
+            if not _completo(nuevo, nombre):
+                raise ValueError(f"La descarga de {nombre} no contiene todos sus archivos válidos.")
+            incompleto = None
+            if destino.exists():
+                incompleto = CARPETA / f".incompleto-{uuid4().hex}"
+                destino.replace(incompleto)
+            try:
+                nuevo.replace(destino)
+            except Exception:
+                if incompleto is not None:
+                    incompleto.replace(destino)
+                raise
+            if incompleto is not None:
+                if incompleto.is_dir():
+                    shutil.rmtree(incompleto)
+                else:
+                    incompleto.unlink()
     return destino

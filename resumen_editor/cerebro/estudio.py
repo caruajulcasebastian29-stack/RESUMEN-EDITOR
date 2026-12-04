@@ -137,6 +137,8 @@ def _fuentes() -> list[tuple[str, str]]:
     if personaje.perfil():
         salida.append(("personaje", personaje.texto()))
     for f in sorted(FICHAS.glob("*/ficha.json")):
+        if (f.parent / "referencia.json").is_file():
+            continue  # las altas nuevas entran en el manual solo al aprobar cada técnica
         ficha = json.loads(f.read_text(encoding="utf-8"))
         salida.append((f"video {ficha.get('archivo', f.parent.name)}", json.dumps(
             {k: ficha.get(k) for k in ("tomas", "musica", "texto", "efectos", "ritmo", "sonidos", "encuadre",

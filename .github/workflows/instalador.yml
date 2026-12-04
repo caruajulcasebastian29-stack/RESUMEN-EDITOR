@@ -4,9 +4,20 @@ name: Instalador de Windows
 # Se lanza al cambiar instalador/version.txt (o a mano desde la pestaña Actions).
 on:
   push:
+    branches: [main]
     paths:
       - "instalador/version.txt"
   workflow_dispatch:
+    inputs:
+      publicar:
+        description: Publicar en Releases
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      solo_prueba:
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -67,7 +78,7 @@ jobs:
           $env:PATH = "$PWD\build\ffmpeg\bin;$env:PATH"
           $env:RESUMEN_EDITOR_DATOS = "$PWD\prueba_datos"
           cd build/app
-          ..\python\python.exe -c "import resumen_editor.servidor, resumen_editor.cerebro.aprender, resumen_editor.cerebro.entender, resumen_editor.cerebro.escribir, sherpa_onnx, lancedb, torch, transnetv2_pytorch, audio_separator, librosa, edge_tts, audioread, pydub, samplerate; from audio_separator.separator import Separator; from resumen_editor.cerebro import audio, palabras, voz, imagen, narracion, memoria, cortes; print('importaciones ok')"
+          ..\python\python.exe -c "import resumen_editor.servidor, resumen_editor.cerebro.aprender, resumen_editor.cerebro.entender, resumen_editor.cerebro.escribir, sherpa_onnx, lancedb, torch, transnetv2_pytorch, audio_separator, librosa, edge_tts, audioread, pydub, samplerate; from piper import PiperVoice; from audio_separator.separator import Separator; from resumen_editor.cerebro import audio, palabras, voz, imagen, narracion, memoria, cortes; print('importaciones ok')"
           ffmpeg -loglevel error -y -f lavfi -i testsrc2=size=640x360:rate=25:duration=6 -f lavfi -i "testsrc=size=640x360:rate=25:duration=6" -filter_complex "[0:v][1:v]concat=n=2:v=1[v]" -map "[v]" ..\..\clip.mp4
           ..\python\python.exe -c "from pathlib import Path; from resumen_editor.cerebro import tomas; import os; os.makedirs('../../t', exist_ok=True); d = tomas.analizar(Path('../../clip.mp4'), Path('../../t'), 12); print('tomas', d['metodo'], len(d['tomas']))"
           ffmpeg -loglevel error -y -f lavfi -i "sine=f=300:d=6" ..\..\tono.wav
@@ -79,12 +90,26 @@ jobs:
         run: |
           $v = (Get-Content instalador/version.txt).Trim()
           if (-not (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
-          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DVersion=$v instalador/resumen_editor.iss
+          $defines = @("/DVersion=$v")
+          if ('${{ inputs.solo_prueba }}' -eq 'true') { $defines += '/DCompresion=lzma2/fast' }
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" @defines instalador/resumen_editor.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-ChildItem dist
 
       - name: Publicar en Releases
+        if: "!inputs.solo_prueba && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.publicar))"
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $v = (Get-Content instalador/version.txt).Trim()
           gh release create "v$v" dist/ResumenEditor-Instalador.exe publicar/app.zip publicar/requisitos.txt --title "Resumen Editor $v" --notes "Instalador de Windows. Descárgalo y ábrelo con doble clic." --latest
+
+      - name: Guardar el instalador de prueba
+        if: inputs.solo_prueba || (github.event_name == 'workflow_dispatch' && !inputs.publicar)
+        uses: actions/upload-artifact@v4
+        with:
+          name: ResumenEditor-Instalador-Prueba
+          path: dist/ResumenEditor-Instalador.exe
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
