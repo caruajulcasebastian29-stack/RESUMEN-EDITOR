@@ -77,3 +77,29 @@ librería nueva entre por `complementos.txt` junto con el código que la usa.
 3. **Panel de ficha y reglas (Codex, interfaz).** Mostrar los hechos clave, los informes «aprobado,
    reprobado o indeterminado» con sus motivos, y las reglas con ✓/✗. Los contratos están en `comparar.py`
    y `reglas.py`.
+
+## E. Cola de estudio por carpeta (Claude hizo el cerebro; falta el servidor y la ventana)
+
+Jhon no quiere subir los videos uno por uno: los deja en una carpeta (hoy `C:\cnt`, 10 resúmenes nuevos) y
+la app los estudia en orden. Hoy `POST /api/referencias` acepta un solo archivo subido y responde 409 si ya
+está estudiando, así que 10 videos de ~1 h cada uno necesitan a alguien que los suba de a uno.
+
+**Hecho (Claude):** `resumen_editor/cerebro/cola.py`, con 8 pruebas en `pruebas/test_cola.py`. Guarda la cola en
+`referencias/_cola.json`, sobrevive a un reinicio, salta lo ya estudiado y no copia los videos (los lee donde
+están). `limpiar_audio` borra `voz.wav` y `musica.wav` cuando la ficha ya está guardada, lo que resuelve A3.
+
+**Falta (Codex), contrato:**
+- `POST /api/referencias/carpeta` con `carpeta` (texto): llama a `cola.agregar_carpeta(Path(carpeta))` y, si
+  no hay estudio en marcha, empieza con `cola.siguiente()`. Responde lo que devuelve `agregar_carpeta`.
+- En `_empezar_estudio`, al terminar bien un video: `cola.terminado(ruta)`, `cola.limpiar_audio(ruta)` y
+  después `cola.siguiente()`, que si existe se estudia enseguida. Si falla después de los reintentos:
+  `cola.fallido(ruta, error)` y se sigue con el siguiente.
+- `GET /api/referencias` agrega `cola: cola.estado()`. Botones: «Reintentar los que fallaron»
+  (`cola.reintentar_fallidos`) y «Cancelar la cola» (`cola.vaciar`). «Pausar» detiene el video actual y la cola.
+- En **Aprender**: un campo «Estudiar todos los videos de una carpeta» (por defecto `C:\cnt`) y la lista de
+  pendientes, hechos y fallidos.
+- Lo mismo para **Personaje** con una sola ruta: `POST /api/personaje/ruta` con `ruta` y `rol`. Así Claude
+  puede cargar los clips de tono desde `C:\cnt\analisis\referencia-tono` sin que Jhon los arrastre.
+
+Con esto Claude maneja la app desde el navegador integrado de la PC de Jhon (una llamada con la carpeta), sin
+subir nada.
