@@ -14,7 +14,7 @@ Codex: los puntos marcados **(Codex)** son tuyos según el reparto de docs/14; l
 | A4 | `personaje\` está vacía | Los dos clips de tono (`C:\cnt\analisis\referencia-tono\bat-cat-version-panamena.mp4` y `rata-reclamando-gaviota.mp4`) nunca se estudiaron en la app. El mapache no tiene personalidad medida. | Jhon los suelta en **Personaje**: el del gato como «calma» y el de la rata como «rabia». |
 | A5 | `proyectos\` está vacía | El resumen de El cadáver de la novia (`C:\cnt\montaje.mp4`, 254 MB) nunca se importó a la App 2. | Importarlo con el paquete de Labs cuando la interfaz esté integrada. |
 | A6 | `complementos\ruedas.zip` (111 MB) sigue en disco | Ya se instaló. | **(Codex)** Borrarlo después de instalar. |
-| A7 | No hay ninguna **película completa** en las carpetas conectadas | La prueba a ciegas de la fase 2 necesita la película y el resumen de un canal de **la misma** película. | Preguntado a Jhon. |
+| A7 | No hay película completa, y **no hace falta** | Jhon aclaró que la App 2 no analiza películas enteras: trabaja solo con lo que entrega Resumen Labs (el resumen y su material). | La fase 2 usa como referencia el material del paquete de Labs (ver D1). |
 
 ## B. Las «7 enseñanzas» (`C:\cnt\analisis\video 2…7`)
 
@@ -66,8 +66,12 @@ librería nueva entre por `complementos.txt` junto con el código que la usa.
 
 ## D. Lo que falta para entrenar (fase 2)
 
-1. **Película + resumen de canal de la misma película.** Sin esto no hay prueba a ciegas. Es lo único que
-   tiene que conseguir Jhon.
+1. **Sin película entera.** La App 2 trabaja solo con el paquete de Resumen Labs. Para la prueba a ciegas,
+   `alinear` usa como «película» el MP4 de cortes mudos del paquete (todo el material que Labs eligió). El
+   mapa del montaje da el segundo de la película de cada corte, así que la ficha queda en tiempo de película
+   sin abrirla. Si además hay un resumen de canal de la misma película, se compara contra ese material: lo
+   que el canal usó y Labs no entregó queda como «no se reconoció» y cuenta como aviso para la App 1, no como
+   error de la App 2.
 2. **Orquestación por película (Claude).** Un botón «Estudiar película» que encadene: alinear el resumen del
    canal → ficha en tiempo de película → comparar → proponer reglas, con las decisiones ✓/✗ de Jhon.
 3. **Panel de ficha y reglas (Codex, interfaz).** Mostrar los hechos clave, los informes «aprobado,
