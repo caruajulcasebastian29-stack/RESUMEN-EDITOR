@@ -6,8 +6,8 @@ Esta rama continúa el piloto del PR #1. El montaje y la exportación se revisan
 
 | Quién | Entrega | Momento de la revisión cruzada |
 |---|---|---|
-| Codex | Montaje de prueba, anclas de imagen y voz, exportación portátil y sus comprobaciones. | Claude revisa el resultado, busca errores y señala lo que falta para cruzar el límite de entrega. |
-| Claude | Revisión del piloto anterior, entrenamiento del paso 2, autocorrección de memoria, mezcla, censura y audición de voz. | Codex revisa su rama, comprueba la interfaz del montaje y repite las pruebas con material distinto. |
+| Codex | Montaje de prueba, anclas de imagen y voz, mezcla, censura, exportación portátil y sus comprobaciones. | Claude revisa el resultado, busca errores y señala lo que falta para cruzar el límite de entrega. |
+| Claude | Revisión del piloto anterior, entrenamiento del paso 2, autocorrección de memoria, buscador visual y audición de voz. | Codex revisa su rama, comprueba la interfaz del montaje y repite las pruebas con material distinto. |
 | Jhon | Decide qué voz convence, aprueba o rechaza lotes y aprueba la integración. | Juzga el resultado mirando y escuchando ejemplos. |
 
 Cada revisión debe indicar archivo y línea, qué falla, cómo se comprobó y qué se propone. Las pruebas de una rama se revisan contra su commit exacto. El caso del piano sirve para detectar regresiones. La versión de producto tiene que generar resúmenes de géneros distintos.
@@ -15,7 +15,7 @@ Cada revisión debe indicar archivo y línea, qué falla, cómo se comprobó y q
 ## Entrega de esta rama para revisión
 
 - En **Guion del mapache**, abrir **Marcar momento imprescindible**. Indicar inicio y fin en el reloj del video importado, y el instante relativo al comienzo de la voz de esa frase. El editor desplaza la toma para hacer coincidir ambos momentos. Si la voz y la acción no caben juntas dentro de una toma válida, el montaje señala el problema y conserva el MP4 que ya estaba listo. Por ahora la marca cubre una acción dentro de una toma continua. Se puede dividir una frase que necesita planos separados.
-- La exportación editable entrega también **subtitulos.srt**, por separado y en el ZIP, con tiempos de la narración y sin extender el texto durante las pausas añadidas. El proyecto editable conserva los tramos de imagen y la marca de acción en sus metadatos. Combina el video ya compuesto y un WAV de narración. La separación de ambiente, música y audio original corresponde a la fase de mezcla.
+- La exportación editable entrega también **subtitulos.srt**, por separado y en el ZIP, con tiempos de la narración y sin extender el texto durante las pausas añadidas. El proyecto editable conserva los tramos de imagen y la marca de acción en sus metadatos. Combina el video ya compuesto y un WAV de narración. La separación de ambiente, música y audio original queda para la entrega de mezcla de Codex.
 - La prueba reproducible crea una acción visual sintética, guarda la marca usando la API, renderiza con FFmpeg y comprueba los píxeles antes, durante y después del momento. También comprueba los subtítulos de dos frases y la conservación de la versión exportada si se introduce una marca que no cabe.
 
 ## Datos que comparte el paso 2 con el montaje

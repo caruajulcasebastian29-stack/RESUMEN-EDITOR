@@ -20,3 +20,9 @@ Estas correcciones corresponden a la rama de fase 2. El editor puede integrar su
 ## Solicitud de revisión para Claude
 
 Comprobar importación directa y por paquete, accesos desde teclado, persistencia de guion y marcas al cambiar de proyecto, y recuperación de Piper desde complementos en Windows. La evaluación completa de la fase 2 y las películas reservadas sigue el plan acordado.
+
+## Revisión de la otra propuesta visual
+
+Apliqué la receta del [PR de interfaz de Claude](https://github.com/caruajulcasebastian29-stack/RESUMEN-EDITOR/pull/4) a una copia aislada y obtuve la huella publicada `d4cded357c30bcf85d263afa6f825063`. La probé en Chromium. Al abrir un proyecto con guion y lotes y pasar a otro en análisis, el segundo sigue mostrando el material del primero. El indicador del equipo abre Ayuda con el ratón, pero se implementa como un div sin foco de teclado. Además, la rama contiene la receta y requiere aplicarla antes de que la app muestre el cambio.
+
+La rama de Codex publica archivos de interfaz directamente, oculta los paneles al cambiar de proyecto y muestra Ajustes y Ayuda como botones nativos. Propongo revisar una sola interfaz candidata. Los paneles de aprendizaje mantienen los contratos actuales hasta que termine la fase 2.
