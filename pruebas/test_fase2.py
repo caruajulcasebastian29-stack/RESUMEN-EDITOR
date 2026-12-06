@@ -158,7 +158,9 @@ class AlinearYComparar(unittest.TestCase):
         self.assertTrue(self.cache.exists())
 
     def test_compara_y_retroalimenta(self):
-        inf = comparar.comparar(self.al_canal, self.al_nuestro)
+        f = {"tiempo": "pelicula", "hechos": [{"id": 1, "inicio": 22, "fin": 26, "que_pasa": "algo", "importancia": 5}]}
+        inf = comparar.comparar(self.al_canal, self.al_nuestro, f)
+        self.assertEqual(inf["estado"], "aprobado")
         self.assertEqual(len(inf["faltan"]), 1)                       # nos falta la parte 2 (10-14)
         self.assertAlmostEqual(inf["faltan"][0]["pelicula_inicio"], 10.0, delta=0.6)
         self.assertEqual(len(inf["sobran"]), 1)                       # nos sobra la parte 1 (0-9)
@@ -169,6 +171,49 @@ class AlinearYComparar(unittest.TestCase):
         hechas = comparar.retroalimentar(inf, [{"regla": r, "pelicula_inicio": 22, "pelicula_fin": 26},
                                                {"regla": r, "pelicula_inicio": 0, "pelicula_fin": 9}], "sint")
         self.assertEqual([h["acierto"] for h in hechas], [True, False])
+
+    def test_sin_evidencia_queda_indeterminado_y_no_toca_reglas(self):
+        vacio = {"tramos": [], "duracion_resumen": 10, "duracion_pelicula": 60, "porcentaje_pelicula": 0.0}
+        f = {"tiempo": "pelicula", "hechos": []}
+        inf = comparar.comparar(vacio, vacio, f)
+        self.assertEqual(inf["estado"], "indeterminado")
+        self.assertIsNone(inf["aprobado"])
+        self.assertTrue(inf["motivos_indeterminado"])
+        self.assertEqual(comparar.retroalimentar(inf, [{"regla": "x", "pelicula_inicio": 0, "pelicula_fin": 9}], "s"), [])
+        sin_ficha = comparar.comparar(self.al_canal, self.al_nuestro)
+        self.assertEqual(sin_ficha["estado"], "indeterminado")
+
+    def test_hecho_clave_corto_perdido_reprueba(self):
+        # el canal le dio solo 4 s a 10-14 (no cuenta como clave por tiempo), pero la ficha lo marca clave
+        f = {"tiempo": "pelicula", "hechos": [{"id": 7, "inicio": 10, "fin": 14.5, "que_pasa": "la carta", "importancia": 5}]}
+        inf = comparar.comparar(self.al_canal, self.al_nuestro, f)
+        self.assertEqual(inf["faltan_claves"], [])
+        self.assertEqual([h["id"] for h in inf["hechos_clave_faltan"]], [7])
+        self.assertEqual(inf["estado"], "reprobado")
+        self.assertFalse(inf["aprobado"])
+
+    def test_ficha_en_tiempo_del_resumen_se_pasa_a_la_pelicula(self):
+        # ficha armada sobre nuestro resumen: 0-4 s del resumen son 22-26 s de la película
+        f = {"hechos": [{"id": 1, "inicio": 0.5, "fin": 3.5, "que_pasa": "x", "importancia": 5},
+                        {"id": 2, "inicio": 30, "fin": 40, "que_pasa": "fuera", "importancia": 5}]}
+        hs = comparar.hechos_en_pelicula(f, self.al_nuestro)
+        self.assertAlmostEqual(hs[0]["tramos"][0][0], 22.5, delta=0.6)
+        self.assertEqual(hs[1]["tramos"], [])
+        inf = comparar.comparar(self.al_canal, self.al_nuestro, f, self.al_nuestro)
+        self.assertEqual(inf["estado"], "indeterminado")             # el hecho 2 no se pudo ubicar
+        self.assertEqual([h["id"] for h in inf["hechos_clave_sin_ubicar"]], [2])
+
+    def test_cache_no_sirve_para_otra_pelicula_ni_sin_pelicula(self):
+        cache = self.dir / "otra.npz"
+        clip = self.dir / "clip.mp4"
+        ffmpeg("-i", self.peli, "-t", "4", "-c:v", "libx264", "-pix_fmt", "yuv420p", clip)
+        mismo = alinear.alinear(clip, clip, cache=cache)
+        self.assertGreater(mismo["porcentaje_pelicula"], 90)
+        with self.assertRaises(FileNotFoundError):
+            alinear.alinear(clip, self.dir / "no-existe.mp4", cache=cache)
+        otra = alinear.alinear(self.canal, self.peli, cache=cache)   # la caché era del clip: se rehace
+        self.assertAlmostEqual(otra["duracion_pelicula"], self.al_canal["duracion_pelicula"], delta=0.6)
+        self.assertEqual([x["tipo"] for x in otra["tramos"]], [x["tipo"] for x in self.al_canal["tramos"]])
 
 
 if __name__ == "__main__":

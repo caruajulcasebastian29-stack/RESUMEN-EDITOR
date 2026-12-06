@@ -12,6 +12,7 @@ marcados como «no es película». Una sola llamada a FFmpeg por video; corre en
 """
 from __future__ import annotations
 
+import hashlib
 import subprocess
 from pathlib import Path
 
@@ -21,6 +22,7 @@ FPS = 2.0
 UMBRAL = 12          # bits distintos (de 64) para aceptar una pareja
 SALTO_MAX_S = 4.0     # si la película salta más que esto entre dos muestras, empieza otro tramo
 RECORTES = (0.8, 0.89, 1.0)  # resumen acercado 1,1× y 1,25× (zoom de los canales): se mira un recorte más amplio
+VERSION_HUELLAS = "dhash9x8-gris-centro0.8-v1"  # cambiarla si cambia cómo se calculan las huellas
 _POP = np.array([bin(i).count("1") for i in range(256)], dtype=np.uint8)
 
 
@@ -129,17 +131,40 @@ def tramos(parejas: list[dict], paso: float = 1 / FPS) -> list[dict]:
     return limpio
 
 
+def firma_medio(video: Path) -> str:
+    """Identifica un archivo de video por su tamaño y su contenido (primer y último MB), más la versión del
+    cálculo de huellas. No depende del nombre ni de la fecha: copiar la película no invalida la caché,
+    pero otra película (o la misma recortada) sí."""
+    video = Path(video)
+    if not video.is_file():
+        raise FileNotFoundError(f"No se encuentra la película: {video}")
+    tam = video.stat().st_size
+    h = hashlib.sha256(f"{VERSION_HUELLAS}|{FPS}|{tam}|".encode())
+    with video.open("rb") as f:
+        h.update(f.read(1 << 20))
+        if tam > 2 << 20:
+            f.seek(-(1 << 20), 2)
+            h.update(f.read(1 << 20))
+    return h.hexdigest()
+
+
 def alinear(resumen: Path, pelicula: Path, cache: Path | None = None) -> dict:
     """Alinea un resumen con su película. Si se da `cache`, guarda las huellas de la película para no
-    recalcularlas cuando se compare otro resumen de la misma película."""
+    recalcularlas cuando se compare otro resumen de la misma película. La caché lleva la firma de la
+    película: si es de otra película o de otra versión del cálculo, se rehace. Si falta la película, avisa."""
+    firma = firma_medio(pelicula)
     hp = None
     if cache and Path(cache).exists():
-        z = np.load(cache)
-        hp = {"fps": float(z["fps"]), "normal": z["normal"], "espejo": z["espejo"], "plano": z["plano"]}
+        try:
+            z = np.load(cache)
+            if "firma" in z.files and str(z["firma"]) == firma:
+                hp = {"fps": float(z["fps"]), "normal": z["normal"], "espejo": z["espejo"], "plano": z["plano"]}
+        except (OSError, ValueError):
+            hp = None  # caché dañada: se rehace
     if hp is None:
         hp = huellas(pelicula)
         if cache:
-            np.savez_compressed(cache, **hp)
+            np.savez_compressed(cache, firma=np.array(firma), **hp)
     hr = [huellas(resumen, recorte=r) for r in RECORTES]
     ts = tramos(emparejar(hr, hp))
     hr = hr[0]

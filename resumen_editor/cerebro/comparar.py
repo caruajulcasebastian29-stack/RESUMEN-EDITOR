@@ -9,6 +9,13 @@ Qué mide:
 - **Adelantadas:** partes del final de la película que nosotros mostramos temprano (fuera del gancho):
   riesgo de revelar antes de tiempo.
 - **Reparto:** cuánto tiempo del resumen va a cada tercio de la película.
+- **Hechos clave de la ficha:** cada hecho con importancia 4 o más debe verse en nuestro resumen. Se revisa
+  aparte del canal: aunque el canal le diera poco tiempo, perder un hecho clave reprueba.
+
+El informe tiene tres estados: «aprobado», «reprobado» o «indeterminado». Es indeterminado cuando no hay con
+qué juzgar: la alineación encontró muy poca película en alguno de los dos resúmenes, o no hay ficha para
+revisar los hechos clave, o algún hecho clave no se pudo ubicar en la película. Un informe indeterminado
+nunca suma ni resta a las reglas.
 
 Después, `retroalimentar` usa ese informe para sumar aciertos o fallos a las reglas que tomaron cada
 decisión (ver `reglas.py`). Nada aquí depende de una película concreta.
@@ -23,6 +30,8 @@ MIN_SOBRA_S = 8.0        # tramo nuestro (en tiempo de película) que el canal s
 CUBIERTO = 0.3           # fracción mínima que debemos cubrir de una escena del canal
 GANCHO_S = 60.0          # en el gancho se permite adelantar imágenes del final
 FINAL = 0.8              # a partir de aquí, la película está en su desenlace
+MIN_PELICULA = 30.0      # % mínimo del resumen que debe reconocerse como película para poder juzgar
+IMPORTANCIA_CLAVE = 4    # hechos de la ficha con esta importancia o más son imprescindibles
 
 
 def _unir(intervalos: list[tuple[float, float]], hueco: float = 1.0) -> list[list[float]]:
@@ -49,8 +58,41 @@ def faltan_claves(faltan: list[dict], minimo_s: float = CLAVE_S) -> list[dict]:
     return [f for f in faltan if f["pantalla_canal"] >= minimo_s]
 
 
-def comparar(canal: dict, nuestro: dict, ficha: dict | None = None) -> dict:
-    """`canal` y `nuestro` son salidas de `alinear.alinear` contra la misma película."""
+def hechos_en_pelicula(ficha: dict | None, alineacion: dict | None) -> list[dict]:
+    """Pasa los hechos de la ficha al tiempo de la película.
+
+    La ficha se arma sobre el resumen de Resumen Labs (tiempo del resumen). `alineacion` es la salida de
+    `alinear.alinear` de ESE mismo resumen. Si la ficha ya trae `"tiempo": "pelicula"`, se usa tal cual.
+    Cada hecho sale con `tramos` (intervalos en la película); queda vacío si no se pudo ubicar.
+    """
+    if not ficha:
+        return []
+    salida = []
+    for h in ficha.get("hechos", []):
+        a, b = float(h["inicio"]), float(h["fin"])
+        if ficha.get("tiempo") == "pelicula":
+            tramos = [[a, b]]
+        elif alineacion:
+            tramos = []
+            for t in _de_pelicula(alineacion):
+                x, y = max(a, t["resumen_inicio"]), min(b, t["resumen_fin"])
+                if y > x:
+                    d = t["pelicula_inicio"] - t["resumen_inicio"]
+                    tramos.append((x + d, y + d))
+            tramos = _unir(tramos)
+        else:
+            tramos = []
+        salida.append({"id": h["id"], "que_pasa": h.get("que_pasa", ""), "importancia": int(h.get("importancia", 3)),
+                       "tramos": [[round(x, 2), round(y, 2)] for x, y in tramos]})
+    return salida
+
+
+def comparar(canal: dict, nuestro: dict, ficha: dict | None = None, ficha_alineacion: dict | None = None) -> dict:
+    """`canal` y `nuestro` son salidas de `alinear.alinear` contra la misma película.
+
+    `ficha` es la ficha de la película (`ficha.py`); `ficha_alineacion`, la alineación del resumen sobre el
+    que se armó, para pasar sus hechos al tiempo de la película. Sin ficha el informe queda indeterminado.
+    """
     dur_p = canal.get("duracion_pelicula") or nuestro.get("duracion_pelicula") or 1.0
     tc, tn = _de_pelicula(canal), _de_pelicula(nuestro)
     usado_c = _unir([(t["pelicula_inicio"], t["pelicula_fin"]) for t in tc])
@@ -63,6 +105,7 @@ def comparar(canal: dict, nuestro: dict, ficha: dict | None = None) -> dict:
                           "pantalla_canal": round(sum(t["resumen_fin"] - t["resumen_inicio"] for t in suyos), 2),
                           "en_resumen_canal": round(min(t["resumen_inicio"] for t in suyos), 2)})
 
+    hechos = hechos_en_pelicula(ficha, ficha_alineacion)
     faltan = []
     for e in escenas_c:
         largo = e["pelicula_fin"] - e["pelicula_inicio"]
@@ -70,7 +113,7 @@ def comparar(canal: dict, nuestro: dict, ficha: dict | None = None) -> dict:
             continue
         cubierto = _cruce(e["pelicula_inicio"], e["pelicula_fin"], usado_n) / largo
         if cubierto < CUBIERTO:
-            faltan.append({**e, "cubierto": round(cubierto, 2), "hechos": _hechos(ficha, e)})
+            faltan.append({**e, "cubierto": round(cubierto, 2), "hechos": _hechos(hechos, e)})
 
     sobran = [{"pelicula_inicio": round(a, 2), "pelicula_fin": round(b, 2)}
               for a, b in usado_n if b - a >= MIN_SOBRA_S and _cruce(a, b, usado_c) == 0]
@@ -94,18 +137,51 @@ def comparar(canal: dict, nuestro: dict, ficha: dict | None = None) -> dict:
     elegido = sum(e["pantalla_canal"] for e in escenas_c if e["pantalla_canal"] >= MIN_FALTA_S) or 1.0
     perdido = sum(f["pantalla_canal"] for f in faltan)
     claves = faltan_claves(faltan)
+
+    # hechos imprescindibles de la ficha: se revisan aparte, sin depender de cuánto tiempo les dio el canal
+    hechos_faltan, sin_ubicar = [], []
+    for h in hechos:
+        if h["importancia"] < IMPORTANCIA_CLAVE:
+            continue
+        largo = sum(y - x for x, y in h["tramos"])
+        if largo <= 0:
+            sin_ubicar.append({"id": h["id"], "que_pasa": h["que_pasa"]})
+            continue
+        visto = sum(_cruce(x, y, usado_n) for x, y in h["tramos"]) / largo
+        if visto < CUBIERTO:
+            hechos_faltan.append({"id": h["id"], "que_pasa": h["que_pasa"], "tramos": h["tramos"],
+                                  "cubierto": round(visto, 2)})
+
+    motivos = []
+    for nombre, al in (("del canal", canal), ("nuestro", nuestro)):
+        if (al.get("porcentaje_pelicula") or 0) < MIN_PELICULA:
+            motivos.append(f"en el resumen {nombre} solo se reconoció {al.get('porcentaje_pelicula') or 0} % "
+                           f"de película (mínimo {MIN_PELICULA:.0f} %)")
+    if not [e for e in escenas_c if e["pantalla_canal"] >= MIN_FALTA_S]:
+        motivos.append("no se reconoció ninguna escena elegida por el canal")
+    if not ficha:
+        motivos.append("no hay ficha de la película: no se revisaron los hechos clave")
+    elif sin_ubicar:
+        motivos.append(f"{len(sin_ubicar)} hecho(s) clave no se pudieron ubicar en la película")
+
+    if motivos:
+        estado = "indeterminado"
+    elif claves or hechos_faltan or adelantadas:
+        estado = "reprobado"
+    else:
+        estado = "aprobado"
     return {"escenas_canal": escenas_c, "faltan": faltan, "faltan_claves": claves, "sobran": sobran,
             "adelantadas": adelantadas, "reparto_canal": reparto(tc), "reparto_nuestro": reparto(tn),
+            "hechos_clave_faltan": hechos_faltan, "hechos_clave_sin_ubicar": sin_ubicar,
             "cobertura_escenas_canal": round(100 * (1 - perdido / elegido), 1),
-            "aprobado": not claves and not adelantadas}
+            "estado": estado, "motivos_indeterminado": motivos,
+            "aprobado": True if estado == "aprobado" else False if estado == "reprobado" else None}
 
 
-def _hechos(ficha: dict | None, e: dict) -> list[int]:
-    """Hechos de la ficha que caen en esa parte de la película (si la ficha está en tiempo de película)."""
-    if not ficha or ficha.get("tiempo") != "pelicula":
-        return []
-    return [h["id"] for h in ficha.get("hechos", [])
-            if h["inicio"] < e["pelicula_fin"] and h["fin"] > e["pelicula_inicio"]]
+def _hechos(hechos: list[dict], e: dict) -> list[int]:
+    """Hechos de la ficha (ya en tiempo de película) que caen en esa parte de la película."""
+    return [h["id"] for h in hechos
+            if any(x < e["pelicula_fin"] and y > e["pelicula_inicio"] for x, y in h["tramos"])]
 
 
 def retroalimentar(informe: dict, decisiones: list[dict], pelicula: str) -> list[dict]:
@@ -114,7 +190,10 @@ def retroalimentar(informe: dict, decisiones: list[dict], pelicula: str) -> list
     `decisiones`: [{"regla": id, "pelicula_inicio": s, "pelicula_fin": s}] — qué regla eligió mostrar ese tramo.
     Acierto: el canal también usó ese tramo. Fallo: el tramo está entre los que «sobran».
     Las decisiones sobre tramos dudosos (ni usados ni sobrantes) no cuentan.
+    Un informe «indeterminado» no se usa: sin evidencia no se premia ni se castiga ninguna regla.
     """
+    if informe.get("estado") == "indeterminado":
+        return []
     usado_c = _unir([(e["pelicula_inicio"], e["pelicula_fin"]) for e in informe["escenas_canal"]])
     sobran = [[s["pelicula_inicio"], s["pelicula_fin"]] for s in informe["sobran"]]
     hechas = []
