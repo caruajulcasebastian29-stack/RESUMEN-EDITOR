@@ -1,4 +1,4 @@
-"""Exportación portátil con imagen por frase, locución continua y OpenTimelineIO."""
+"""Exportación portátil con imagen por frase, locución, subtítulos y OpenTimelineIO."""
 from __future__ import annotations
 
 import json
@@ -45,7 +45,8 @@ def _planos_editables(frase, archivo, meta, cuadros):
     ordenados = sorted(bordes)
     return [
         _clip(frase.hablado, f"medios/{archivo}", b - a,
-              {"frase": frase.id, "cortes_origen": meta["trozos"], "mapache": meta.get("mapache")},
+              {"frase": frase.id, "cortes_origen": meta["trozos"], "mapache": meta.get("mapache"),
+               "momento_imprescindible": meta.get("ancla")},
               inicio=a, total=cuadros)
         for a, b in zip(ordenados, ordenados[1:])
     ]
@@ -63,6 +64,13 @@ def _duracion(p, id_):
     return meta, round(meta["dur"] * FPS)
 
 
+def _tiempo_srt(milisegundos):
+    segundos, ms = divmod(milisegundos, 1000)
+    minutos, s = divmod(segundos, 60)
+    horas, m = divmod(minutos, 60)
+    return f"{horas:02d}:{m:02d}:{s:02d},{ms:03d}"
+
+
 def exportar(p, avisar, parar):
     titulo, frases = cargar(p.dir / "guion.json")
     final = p.dir / "resumen.mp4"
@@ -70,12 +78,13 @@ def exportar(p, avisar, parar):
         raise ValueError("Termina el montaje antes de exportar el proyecto editable.")
     archivos.verificar_av(final)
     wav = p.dir / "voz-definitiva.wav"
+    srt = p.dir / "subtitulos.srt"
     destino = p.dir / "linea-de-tiempo.zip"
     with TemporaryDirectory(dir=p.dir) as tmp:
         raiz = Path(tmp)
         medios = raiz / "medios"
         medios.mkdir()
-        imagenes, pistas_voz = [], []
+        imagenes, pistas_voz, subtitulos = [], [], []
         cuadros_total = 0
         for i, frase in enumerate(frases):
             parar()
@@ -88,6 +97,8 @@ def exportar(p, avisar, parar):
             voz = p.dir / f"voz/{frase.id:03d}.wav"
             if archivos.huella(voz) != meta["firma"]["voz"]:
                 raise ValueError(f"La voz de la frase {frase.id} cambió. Reanuda el montaje.")
+            if meta["firma"].get("texto") != frase.texto or meta["firma"].get("ancla") != frase.ancla:
+                raise ValueError(f"La frase {frase.id} cambió. Reanuda el montaje.")
             muestras = round(cuadros * MUESTRAS / FPS)
             subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-i", str(pieza), "-map", "0:v:0",
                             "-c:v", "copy", "-an", str(medios / archivo)], check=True, capture_output=True)
@@ -96,6 +107,14 @@ def exportar(p, avisar, parar):
                             "-ac", "1", "-c:a", "pcm_s16le", str(sonido)], check=True, capture_output=True)
             imagenes.extend(_planos_editables(frase, archivo, meta, cuadros))
             pistas_voz.append((sonido, muestras))
+            if frase.hablado:
+                dur_voz = meta.get("dur_voz")
+                if dur_voz is None:
+                    dur_voz = archivos.duracion_pista(archivos.medios(voz), "audio")
+                inicio = round(cuadros_total * 1000 / FPS)
+                fin = round((cuadros_total / FPS + min(dur_voz, cuadros / FPS)) * 1000)
+                if fin > inicio:
+                    subtitulos.append(f"{len(subtitulos) + 1}\n{_tiempo_srt(inicio)} --> {_tiempo_srt(fin)}\n{frase.hablado}\n")
             cuadros_total += cuadros
             avisar("Preparando clips editables y voz…", (i + 1) / len(frases) * 80)
         locucion = medios / wav.name
@@ -110,14 +129,18 @@ def exportar(p, avisar, parar):
                        _pista("Imagen", "Video", imagenes)], source_range=None, metadata={}, effects=[], markers=[])
         proyecto = _tipo("Timeline.1", name=titulo or "Resumen Editor", tracks=pistas, metadata={},
                          global_start_time=None)
-        (raiz / "montaje.otio").write_text(json.dumps(proyecto, ensure_ascii=False, indent=1), encoding="utf-8")
+        otio = raiz / "montaje.otio"
+        otio.write_text(json.dumps(proyecto, ensure_ascii=False, indent=1), encoding="utf-8")
+        texto_srt = "\n".join(subtitulos)
+        (raiz / srt.name).write_text(texto_srt, encoding="utf-8")
         with archivos.temporal(destino) as zip_temporal:
             with ZipFile(zip_temporal, "w", compression=ZIP_STORED) as archivo:
-                for ruta in [raiz / "montaje.otio", *sorted(medios.iterdir())]:
+                for ruta in [otio, raiz / srt.name, *sorted(medios.iterdir())]:
                     parar()
                     archivo.write(ruta, ruta.relative_to(raiz).as_posix())
             parar()
-            with archivos.temporal(wav) as wav_temporal:
+            with archivos.temporal(wav) as wav_temporal, archivos.temporal(srt) as srt_temporal:
                 shutil.copyfile(locucion, wav_temporal)
+                srt_temporal.write_text(texto_srt, encoding="utf-8")
     avisar("Exportación comprobada", 100)
-    return [final, wav, destino]
+    return [final, wav, destino, srt]

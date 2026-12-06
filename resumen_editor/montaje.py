@@ -158,7 +158,7 @@ def montar_frase(f: Frase, voz: Path, video: Path, cortes, excluidos, logo, tama
     if elector is not None:
         fuentes = [tuple(x) for x in getattr(f, "fuentes", None) or [f.fuente]]
         trozos = elector.elegir(fuentes, f.hablado, dur_voz, reservar=not getattr(f, "fuentes", None),
-                                tiempos=tiempos or limites)
+                                tiempos=tiempos or limites, ancla=f.ancla)
     else:
         trozos = elegir_planos(f.fuente, dur, cortes, excluidos)
     base = trabajo / f"base_{f.id:03d}.mp4"
@@ -235,11 +235,11 @@ def montar_frase(f: Frase, voz: Path, video: Path, cortes, excluidos, logo, tama
         archivos.verificar_av(pendiente, dur)
         if _cuadros(pendiente) != cuadros:
             raise ValueError(f"La frase {f.id} no se pudo renderizar con todos sus cuadros.")
-    registro = {"dur": dur, "trozos": trozos, "firma": firma, "sha256": archivos.huella(salida),
+    registro = {"dur": dur, "dur_voz": dur_voz, "trozos": trozos, "firma": firma, "sha256": archivos.huella(salida),
                 "pcm_sha256": archivos.huella(audio),
                 "usadas": sorted(elector.usadas) if elector else [], "azar": elector.azar.getstate()[1] if elector else [],
                 "mapache": modo_mapache, "aviso_mapache": aviso_mapache, "intervalo_mapache": intervalo_mapache,
-                "tiempos_voz": tiempos or limites, "metodo_tiempos": metodo}
+                "tiempos_voz": tiempos or limites, "metodo_tiempos": metodo, "ancla": f.ancla}
     archivos.guardar_json(trabajo / f"frase_{f.id:03d}.json", registro)
     return salida
 

@@ -247,6 +247,10 @@ class Proyecto:
             voz = self.dir / "voz" / f"{f.id:03d}.wav"
             firma = {"global": firma_global, "voz": archivos.huella(voz), "texto": f.texto,
                      "fuentes": f.fuentes or [list(f.fuente)], "emocion": f.emocion}
+            if f.ancla is not None:
+                if f.ancla_voz and firma["voz"] != f.ancla_voz:
+                    raise ValueError(f"La voz de la frase {f.id} cambió. Vuelve a confirmar su momento imprescindible.")
+                firma["ancla"] = f.ancla
             cache = self._registro(f"trabajo/{hecha.name}")
             if (not recalcular and pieza.is_file() and cache.get("firma") == firma
                     and cache.get("sha256") == archivos.huella(pieza) and audio.is_file()

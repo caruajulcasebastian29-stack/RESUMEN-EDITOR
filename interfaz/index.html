@@ -68,6 +68,9 @@
   .chips span { display:inline-block; background:var(--fondo); border:1px solid var(--borde); border-radius:12px; padding:2px 9px; margin:2px; font-size:12px; }
   textarea { width:100%; background:var(--fondo); border:1px solid var(--borde); color:var(--texto); border-radius:8px; padding:8px; font:inherit; }
   details summary { cursor:pointer; color:var(--suave); margin:8px 0; }
+  .entrada-ancla { display:inline-grid; margin:4px 8px 8px 0; max-width:100%; }
+  .entrada-ancla input { width:9rem; max-width:100%; }
+  .ancla-voz { display:block; max-width:100%; margin:6px 0; }
   #aviso-flotante { position:fixed; right:18px; bottom:18px; max-width:420px; background:var(--panel); border:1px solid var(--rojo);
                     border-radius:10px; padding:12px 14px; font-size:13px; z-index:50; box-shadow:0 6px 24px #0008; }
   .fila-barra { display:flex; align-items:center; gap:10px; margin-top:10px; }
@@ -228,7 +231,7 @@
       <p style="margin-top:16px">
         <button class="principal" id="btn-rehacer">Rehacer los ✗</button>
         <button id="btn-yt">Exportar para YouTube</button>
-        <button id="btn-editable">Exportar MP4, voz y línea editable</button>
+        <button id="btn-editable">Exportar MP4, voz, subtítulos y línea editable</button>
         <button id="btn-tt">Exportar para TikTok</button>
         <select id="partes" title="Partes para TikTok"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option></select>
       </p>
@@ -695,6 +698,61 @@ async function refrescar() {
           else avisar(await detalle(r, "No se pudo guardar la frase."));
         };
         fila.append(" ", boton);
+        const momento = document.createElement("details");
+        const resumen = document.createElement("summary");
+        resumen.textContent = f.ancla ? "Momento imprescindible guardado" : "Marcar momento imprescindible";
+        const form = document.createElement("form");
+        const ayuda = document.createElement("p");
+        ayuda.textContent = "Usa los segundos del video importado y el segundo de esta frase en que debe empezar la acción.";
+        const voz = document.createElement("audio");
+        voz.controls = true;
+        voz.preload = "none";
+        voz.className = "ancla-voz";
+        voz.setAttribute("aria-label", "Voz de la frase");
+        voz.src = `/api/proyectos/${encodeURIComponent(actual)}/archivo/voz/${String(f.id).padStart(3,"0")}.wav`;
+        form.append(ayuda, voz);
+        for (const [campo, nombre] of [["inicio", "Inicio en video"], ["fin", "Fin en video"], ["voz", "Instante en la voz"]]) {
+          const label = document.createElement("label");
+          label.className = "entrada-ancla";
+          const entrada = document.createElement("input");
+          entrada.type = "number";
+          entrada.name = campo;
+          entrada.step = "0.001";
+          entrada.min = "0";
+          entrada.required = true;
+          entrada.disabled = d.trabajando;
+          entrada.value = f.ancla?.[campo] ?? "";
+          label.append(nombre + " (s) ", entrada);
+          form.append(label, " ");
+        }
+        async function guardarAncla(ancla) {
+          const datos = new FormData();
+          datos.append("texto", f.texto);
+          datos.append("ancla", JSON.stringify(ancla));
+          const r = await fetch("/api/proyectos/" + encodeURIComponent(actual) + "/frases/" + f.id,
+                                {method: "POST", body: datos});
+          if (r.ok) refrescar();
+          else avisar(await detalle(r, "No se pudo guardar el momento imprescindible."));
+        }
+        const guardar = document.createElement("button");
+        guardar.textContent = "Guardar momento";
+        guardar.disabled = d.trabajando;
+        form.onsubmit = async ev => {
+          ev.preventDefault();
+          const valores = Object.fromEntries(new FormData(form));
+          await guardarAncla(valores);
+        };
+        form.append(guardar);
+        if (f.ancla) {
+          const quitar = document.createElement("button");
+          quitar.type = "button";
+          quitar.textContent = "Quitar momento";
+          quitar.disabled = d.trabajando;
+          quitar.onclick = () => guardarAncla(null);
+          form.append(" ", quitar);
+        }
+        momento.append(resumen, form);
+        fila.append(momento);
         return fila;
       });
       zona.replaceChildren(...filas);
