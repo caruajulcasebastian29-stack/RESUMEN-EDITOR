@@ -48,6 +48,22 @@ def inicio():
     return INTERFAZ.read_text(encoding="utf-8")
 
 
+@app.get("/estudio.css")
+def estilo_estudio():
+    return FileResponse(INTERFAZ.with_name("estudio.css"), media_type="text/css")
+
+
+@app.get("/estudio/imagen/{nombre}")
+def imagen_estudio(nombre: str):
+    recursos = {"taller.webp": "set.webp", "mapache.webp": "giro.webp"}
+    if nombre not in recursos:
+        raise HTTPException(404)
+    origen = RAIZ / "recursos" / "mapache_render" / recursos[nombre]
+    if not origen.is_file():
+        raise HTTPException(404)
+    return FileResponse(origen, media_type="image/webp")
+
+
 @app.get("/api/proyectos")
 def proyectos():
     return P.listar()

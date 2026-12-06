@@ -78,12 +78,12 @@ jobs:
           $env:PATH = "$PWD\build\ffmpeg\bin;$env:PATH"
           $env:RESUMEN_EDITOR_DATOS = "$PWD\prueba_datos"
           cd build/app
-          ..\python\python.exe -c "import resumen_editor.servidor, resumen_editor.cerebro.aprender, resumen_editor.cerebro.entender, resumen_editor.cerebro.escribir, sherpa_onnx, lancedb, torch, transnetv2_pytorch, audio_separator, librosa, edge_tts, audioread, pydub, samplerate; from piper import PiperVoice; from audio_separator.separator import Separator; from resumen_editor.cerebro import audio, palabras, voz, imagen, narracion, memoria, cortes; print('importaciones ok')"
+          ..\python\python.exe -c "import resumen_editor.servidor, resumen_editor.cerebro.aprender, resumen_editor.cerebro.entender, resumen_editor.cerebro.escribir, sherpa_onnx, lancedb, torch, transnetv2_pytorch, audio_separator, librosa, edge_tts, audioread, pydub, samplerate; from audio_separator.separator import Separator; from resumen_editor.cerebro import audio, palabras, voz, imagen, narracion, memoria, cortes; print('importaciones ok')"
           ffmpeg -loglevel error -y -f lavfi -i testsrc2=size=640x360:rate=25:duration=6 -f lavfi -i "testsrc=size=640x360:rate=25:duration=6" -filter_complex "[0:v][1:v]concat=n=2:v=1[v]" -map "[v]" ..\..\clip.mp4
           ..\python\python.exe -c "from pathlib import Path; from resumen_editor.cerebro import tomas; import os; os.makedirs('../../t', exist_ok=True); d = tomas.analizar(Path('../../clip.mp4'), Path('../../t'), 12); print('tomas', d['metodo'], len(d['tomas']))"
           ffmpeg -loglevel error -y -f lavfi -i "sine=f=300:d=6" ..\..\tono.wav
           ..\python\python.exe -c "from pathlib import Path; from resumen_editor.cerebro import audio; v, m = audio.separar(Path('../../tono.wav'), Path('../../sep')); print('separacion ok', v.exists(), m.exists())"
-          ..\python\python.exe -c "from fastapi.testclient import TestClient; from resumen_editor.servidor import app; c = TestClient(app); r = c.get('/'); assert r.status_code == 200; print('ventana ok', len(r.text))"
+          ..\python\python.exe -c "from fastapi.testclient import TestClient; from resumen_editor.servidor import app; c = TestClient(app); r = c.get('/'); assert r.status_code == 200; assert c.get('/estudio.css').status_code == 200; assert c.get('/estudio/imagen/mapache.webp').status_code == 200; from resumen_editor import complementos; assert ('piper-tts==1.8.0', 'piper') in complementos._pedidos(); print('ventana y complemento de voz ok')"
           ..\python\python.exe -c "from resumen_editor import actualizar; from resumen_editor.cerebro import conocimiento, aprender; assert actualizar.version_local() != '0.0.0'; assert len(conocimiento.trozos_notas()) > 100; m = aprender.actualizar_manual(); assert m['videos_base'] == 8; print('version', actualizar.version_local(), 'conocimiento ok')"
 
       - name: Compilar el instalador

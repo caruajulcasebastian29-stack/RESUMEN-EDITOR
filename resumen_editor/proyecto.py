@@ -15,6 +15,7 @@ Carpeta del proyecto (en Documentos/Resumen Editor/proyectos/<nombre>/):
 """
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import shutil
@@ -175,6 +176,8 @@ class Proyecto:
         a = ajustes()
         if a["motor_voz"] == "piper":
             from .cerebro import modelos
+            if importlib.util.find_spec("piper") is None:
+                raise RuntimeError(voz.FALTA_PIPER)
             return voz.VozPiper(modelos.ruta("piper_es", aviso=self._aviso("voz")))
         if a["motor_voz"] == "gemini" and a["clave_gemini"]:
             return voz.VozGemini(a["clave_gemini"], a["voz_base"])

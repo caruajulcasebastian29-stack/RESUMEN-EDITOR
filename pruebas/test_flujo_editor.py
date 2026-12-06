@@ -117,6 +117,13 @@ class Editor(unittest.TestCase):
         from resumen_editor.servidor import app
         cliente = TestClient(app)
         self.assertIn('id="form-labs"', cliente.get("/").text)
+        css = cliente.get("/estudio.css")
+        self.assertEqual(css.status_code, 200)
+        self.assertIn("panel-importar", css.text)
+        imagen = cliente.get("/estudio/imagen/mapache.webp")
+        self.assertEqual(imagen.status_code, 200)
+        self.assertEqual(imagen.headers["content-type"], "image/webp")
+        self.assertEqual(cliente.get("/estudio/imagen/otro.webp").status_code, 404)
         voz = self.dir / "locucion.wav"
         ffmpeg("-i", self.video, "-map", "0:a:0", "-c:a", "pcm_s16le", voz)
         with self.video.open("rb") as archivo, voz.open("rb") as audio:
@@ -286,6 +293,15 @@ class Editor(unittest.TestCase):
         wav = narrador.generar(frase, self.dir / "voz-piper.wav")
         self.assertGreater(archivos.duracion_pista(archivos.medios(wav), "audio"), 1)
         archivos.decodificar(wav, "0:a:0")
+
+    def test_piper_pendiente_indica_como_reparar_sin_descargar_pesos(self):
+        from resumen_editor import complementos
+        self.assertIn(("piper-tts==1.8.0", "piper"), complementos._pedidos())
+        p = proyecto.Proyecto.crear(self.video)
+        with patch.object(proyecto.importlib.util, "find_spec", return_value=None), patch.object(modelos, "ruta") as ruta:
+            with self.assertRaisesRegex(RuntimeError, "Reintentar ahora"):
+                p._motor_voz()
+        ruta.assert_not_called()
 
     def test_linea_conserva_cortes_e_inserto(self):
         from resumen_editor.editorial import _planos_editables

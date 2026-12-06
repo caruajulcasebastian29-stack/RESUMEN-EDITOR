@@ -79,29 +79,46 @@
          font-variant-numeric:tabular-nums; }
   pre.detalle { white-space:pre-wrap; font-size:11px; color:var(--suave); max-height:220px; overflow:auto; }
 </style>
+<link rel="stylesheet" href="/estudio.css">
 </head>
 <body>
-<header>
-  <h1>Resumen <span>Editor</span></h1>
-  <span id="version"></span>
-  <div class="espacio"></div>
-  <button id="btn-inicio">Proyectos</button>
-  <button id="btn-aprender">Aprender</button>
-  <button id="btn-personaje">Personaje</button>
-  <button id="btn-ajustes">Ajustes</button>
-  <button id="btn-ayuda">Ayuda</button>
+<a class="salto-contenido" href="#contenido">Saltar al contenido</a>
+<header class="barra-lateral">
+  <div class="marca-estudio"><span class="marca-simbolo" aria-hidden="true"></span><span>Resumen <strong>Editor</strong></span></div>
+  <nav class="menu-estudio" aria-label="Navegación del estudio">
+    <button id="btn-inicio" class="pestana" aria-current="page"><span class="icono-menu icono-proyectos" aria-hidden="true"></span>Proyectos</button>
+    <button id="btn-aprender" class="pestana"><span class="icono-menu icono-aprender" aria-hidden="true"></span>Aprender</button>
+    <button id="btn-personaje" class="pestana"><span class="icono-menu icono-personaje" aria-hidden="true"></span>Personaje</button>
+  </nav>
+  <div class="menu-inferior">
+    <button id="btn-ajustes" class="pestana">Ajustes</button>
+    <button id="btn-ayuda" class="pestana">Ayuda</button>
+  </div>
 </header>
-<div id="aviso-flotante" class="oculto"></div>
+<div id="aviso-flotante" class="oculto" role="status"></div>
 
-<main>
+<main id="contenido" tabindex="-1">
+  <div class="cabecera-estudio">
+    <h1 id="seccion-titulo">Proyectos</h1>
+    <div class="info-estudio"><span id="equipo-estado" class="equipo-estado" role="status">Comprobando equipo</span><span id="version"></span></div>
+  </div>
   <div class="panel oculto" id="salud" style="border-color:var(--rojo)"></div>
   <div class="panel oculto" id="actualizacion" style="border-color:var(--amarillo)"></div>
   <!-- 1 · INICIO -->
   <section id="vista-inicio">
-    <div class="panel">
-      <h2>Nuevo resumen</h2>
-      <details>
-        <summary>Importar paquete de Resumen Labs</summary>
+    <div class="panel panel-importar">
+      <div class="importar-principal">
+        <h2>Nuevo resumen</h2>
+        <p>Importa un MP4 o usa el paquete de Resumen Labs para conservar el guion, los cortes y sus tiempos.</p>
+        <div class="atajos-importar">
+          <button type="button" id="soltar" class="principal">Elegir un MP4</button>
+          <button type="button" id="btn-abrir-labs" aria-expanded="false" aria-controls="opciones-labs">Importar paquete de Labs</button>
+        </div>
+        <small class="ayuda-importar">También puedes arrastrar el MP4 aquí.</small>
+      </div>
+      <div class="retrato-estudio" aria-hidden="true"><div class="mapache-estudio"></div></div>
+      <details id="opciones-labs">
+        <summary>Archivos del paquete</summary>
         <form id="form-labs">
           <label>MP4 del resumen <input type="file" name="video" accept=".mp4" required></label>
           <label>Mapa del montaje <input type="file" name="mapa" accept=".json" required></label>
@@ -115,13 +132,15 @@
           <button id="btn-cancelar-subida-labs" type="button" class="oculto chico">Cancelar</button>
         </form>
       </details>
-      <div id="soltar">Arrastra aquí el resumen descargado (MP4)<br><small>o haz clic para elegirlo</small></div>
       <input type="file" id="archivo" accept="video/*" class="oculto">
       <div class="barra oculto" id="barra-subida"><i></i></div>
       <button id="btn-cancelar-subida" class="oculto chico" style="margin-top:8px">Cancelar subida</button>
     </div>
-    <div class="panel">
-      <h2>Proyectos</h2>
+    <div class="panel panel-biblioteca">
+      <div class="cabecera-panel">
+        <h2>Tus proyectos <span id="cantidad-proyectos" class="cantidad-proyectos"></span></h2>
+        <input type="search" id="buscar-proyecto" placeholder="Buscar proyecto" aria-label="Buscar proyecto">
+      </div>
       <div class="lista" id="lista"></div>
     </div>
   </section>
@@ -129,8 +148,8 @@
   <!-- APRENDER · videos de referencia -->
   <section id="vista-aprender" class="oculto">
     <div class="panel">
-      <h2>Su cerebro</h2>
-      <p style="color:var(--suave);font-size:13px;margin-top:0">La IA lee todo lo que sabe (los análisis de fábrica, los videos que le enseñas y el personaje), escribe sus reglas del canal, se toma un examen, repasa lo que falló y crea su propio modelo en Ollama («mapache-editor»). Lo hace sola cuando aprende algo nuevo.</p>
+      <h2>Memoria del editor</h2>
+      <p>Consulta las técnicas aprendidas y repasa los resultados del estudio.</p>
       <div id="cerebro-estado"></div>
       <div class="barra"><i id="cerebro-progreso"></i></div>
       <div class="acciones">
@@ -146,9 +165,9 @@
       </details>
     </div>
     <div class="panel">
-      <h2>Enseñarle un video de referencia</h2>
-      <p style="color:var(--suave);font-size:13px;margin-top:0">La app estudia cortes, transiciones, música, voz, narración, ganchos y el personaje del canal, y lo guarda en su memoria. Tarda: va lento pero seguro.</p>
-      <div id="soltar-ref" class="soltar">Arrastra aquí un resumen de otro canal (MP4)<br><small>o haz clic para elegirlo</small></div>
+      <h2>Estudiar un video</h2>
+      <p>Elige qué quieres estudiar del resumen de referencia.</p>
+      <button type="button" id="soltar-ref" class="soltar">Elegir videos de referencia (MP4)</button>
       <label>Qué estudiar <select id="foco-ref">
         <option value="todo">Todo el resumen</option><option value="gancho">Gancho y apertura</option>
         <option value="ritmo">Ritmo y cortes</option><option value="avatar">Uso del avatar</option>
@@ -172,15 +191,15 @@
   <!-- PERSONAJE · cómo habla el mapache -->
   <section id="vista-personaje" class="oculto">
     <div class="panel">
-      <h2>Enseñarle cómo habla el mapache</h2>
-      <p style="color:var(--suave);font-size:13px;margin-top:0">Suelta clips de referencia (los doblajes en broma que elegiste). La app separa la voz, escucha qué dice y quién lo dice, mide el tono, los gritos, la velocidad y la entonación de cada frase, y la IA marca los insultos, las muletillas, las quejas y los remates. Con eso arma la personalidad del mapache. Los clips solo se estudian: no se usan en tus videos.</p>
+      <h2>Voz del mapache</h2>
+      <p>Elige clips de voz para estudiar el tono, el ritmo y los remates del personaje.</p>
       <label style="color:var(--suave);font-size:13px">¿Qué debe tomar de este clip?
         <select id="rol-clip" style="background:var(--fondo);color:var(--texto);border:1px solid var(--borde);border-radius:6px;padding:6px;margin-left:6px">
           <option value="calma">Cómo narra tranquilo (el gato)</option>
           <option value="rabia">Cómo reclama y estalla (la rata)</option>
           <option value="todo">Todo el clip</option>
         </select></label>
-      <div id="soltar-pj" class="soltar" style="margin-top:10px">Arrastra aquí un clip (MP4)<br><small>o haz clic para elegirlo</small></div>
+      <button type="button" id="soltar-pj" class="soltar">Elegir un clip de voz</button>
       <input type="file" id="archivo-pj" accept="video/*,audio/*" class="oculto">
       <div class="barra oculto" id="barra-subida-pj"><i></i></div>
       <button id="btn-cancelar-subida-pj" class="oculto chico" style="margin-top:8px">Cancelar subida</button>
@@ -198,10 +217,11 @@
 
   <!-- 2–7 · PROYECTO -->
   <section id="vista-proyecto" class="oculto">
-    <div class="pasos" id="pasos"></div>
-    <div class="panel">
+    <nav class="ruta-proyecto" id="ruta-proyecto" aria-label="Secciones del proyecto"></nav>
+    <div class="pasos" id="pasos" aria-label="Etapas del montaje"></div>
+    <div class="panel panel-proyecto" id="panel-estado">
       <h2 id="titulo"></h2>
-      <div id="mensaje"></div>
+      <div id="mensaje" role="status"></div>
       <div class="barra"><i id="progreso"></i></div>
       <p class="aviso" id="aviso"></p>
       <p class="error" id="error"></p>
@@ -228,13 +248,13 @@
       <h2>Revisión por lotes</h2>
       <p style="color:var(--suave);font-size:13px;margin-top:0">✓ congela el lote. ✗ lo rehace; el comentario es opcional. La app aprende de cada decisión.</p>
       <div class="lotes" id="lotes"></div>
-      <p style="margin-top:16px">
+      <div class="acciones acciones-exportar">
         <button class="principal" id="btn-rehacer">Rehacer los ✗</button>
         <button id="btn-yt">Exportar para YouTube</button>
         <button id="btn-editable">Exportar MP4, voz, subtítulos y línea editable</button>
         <button id="btn-tt">Exportar para TikTok</button>
         <select id="partes" title="Partes para TikTok"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option></select>
-      </p>
+      </div>
       <div class="barra oculto" id="barra-exportar"><i></i></div>
       <button id="btn-cancelar-exportar" class="oculto chico" style="margin-top:8px">Cancelar exportación</button>
       <p id="exportado" class="aviso"></p>
@@ -318,6 +338,12 @@ function mostrar(vista) {
   $("#vista-proyecto").classList.toggle("oculto", vista !== "proyecto");
   $("#vista-aprender").classList.toggle("oculto", vista !== "aprender");
   $("#vista-personaje").classList.toggle("oculto", vista !== "personaje");
+  const activa = {inicio: "btn-inicio", proyecto: "btn-inicio", aprender: "btn-aprender", personaje: "btn-personaje"}[vista];
+  document.querySelectorAll(".menu-estudio button").forEach(b => {
+    if (b.id === activa) b.setAttribute("aria-current", "page");
+    else b.removeAttribute("aria-current");
+  });
+  $("#seccion-titulo").textContent = {inicio: "Proyectos", proyecto: "Mesa de edición", aprender: "Aprender", personaje: "Personaje"}[vista];
   if (vista !== "aprender") clearInterval(tempRef);
   if (vista !== "personaje") clearInterval(tempPj);
 }
@@ -336,6 +362,9 @@ async function revisarSalud() {
   }
   if (s.disco_libre_gb != null && s.disco_libre_gb < 8) avisos.push(`Queda poco espacio en el disco (${s.disco_libre_gb} GB). Los videos y modelos ocupan mucho: libera espacio para que nada se corte a la mitad.`);
   const c = s.complementos || {};
+  const equipo = $("#equipo-estado");
+  equipo.dataset.estado = avisos.length || (c.faltan || []).length ? "pendiente" : "listo";
+  equipo.textContent = equipo.dataset.estado === "listo" ? "Equipo listo" : "Revisar equipo";
   if ((c.faltan||[]).length) {
     const barra = `<div class="barra"><i style="width:${c.progreso||0}%"></i></div>`;
     if (c.instalando) avisos.push(`Instalando herramientas nuevas (${c.faltan.map(esc).join(", ")}): ${esc(c.mensaje||"empezando")}. No cierres la app.
@@ -551,17 +580,35 @@ async function quitarClip(id) {
   pintarPersonaje();
 }
 
-async function cargarLista() {
-  const ps = await api("/api/proyectos");
-  $("#lista").innerHTML = ps.length ? "" : "<p style='color:var(--suave)'>Todavía no hay proyectos.</p>";
-  ps.forEach(p => {
+let proyectos = [];
+function pintarProyectos() {
+  const consulta = $("#buscar-proyecto").value.trim().toLocaleLowerCase("es");
+  const lista = $("#lista");
+  const visibles = proyectos.filter(p => (p.titulo || p.nombre).toLocaleLowerCase("es").includes(consulta));
+  $("#cantidad-proyectos").textContent = proyectos.length ? `(${proyectos.length})` : "";
+  lista.replaceChildren();
+  if (!visibles.length) {
+    const vacio = document.createElement("p");
+    vacio.className = "vacio";
+    vacio.textContent = consulta ? "No hay proyectos con ese nombre." : "Los proyectos que importes aparecerán aquí.";
+    lista.append(vacio);
+  }
+  visibles.forEach(p => {
     const d = document.createElement("div");
-    d.innerHTML = `<span class="nombre">${esc(p.titulo || p.nombre)}</span><span style="color:var(--suave)">${esc(p.mensaje||p.paso)}</span>
-      <button class="chico peligro">Eliminar</button>`;
-    d.querySelector(".nombre").onclick = () => abrir(p.nombre);
-    d.querySelector("button").onclick = () => eliminarProyecto(p.nombre);
-    $("#lista").appendChild(d);
+    d.className = "proyecto-fila";
+    d.innerHTML = `<button class="proyecto-abrir" type="button"><span class="proyecto-icono" aria-hidden="true"></span>
+      <span class="proyecto-datos"><strong>${esc(p.titulo || p.nombre)}</strong><span>${esc(p.mensaje || p.paso || "")}</span></span></button>
+      <button class="chico peligro" type="button">Eliminar</button>`;
+    d.querySelector(".proyecto-abrir").onclick = () => abrir(p.nombre);
+    const borrar = d.querySelector(".peligro");
+    borrar.setAttribute("aria-label", `Eliminar ${p.titulo || p.nombre}`);
+    borrar.onclick = () => eliminarProyecto(p.nombre);
+    lista.append(d);
   });
+}
+async function cargarLista() {
+  proyectos = await api("/api/proyectos");
+  pintarProyectos();
 }
 async function eliminarProyecto(nombre) {
   if (!confirm(`¿Eliminar el proyecto «${nombre}»? Se borra todo lo hecho en él. Lo aprendido por la app no se toca.`)) return;
@@ -594,16 +641,23 @@ function etiquetas(texto) {
 
 async function abrir(nombre) {
   actual = nombre; lotesPintados = ""; mostrar("proyecto"); $("#titulo").textContent = nombre;
-  clearInterval(temporizador); await refrescar(); temporizador = setInterval(refrescar, 2000);
+  for (const id of ["panel-diagnostico", "panel-limpieza", "panel-guion", "panel-lotes"]) $("#" + id).classList.add("oculto");
+  $("#ruta-proyecto").replaceChildren();
+  clearInterval(temporizador);
+  await refrescar();
+  if (actual !== nombre) return;
+  temporizador = setInterval(refrescar, 2000);
   $("#exportado").textContent = ""; vigilarExportar();
 }
 
 let lotesPintados = "";
 async function refrescar() {
   if (!actual) return;
-  const d = await api(`/api/proyectos/${encodeURIComponent(actual)}`);
+  const nombre = actual;
+  const d = await api(`/api/proyectos/${encodeURIComponent(nombre)}`);
+  if (nombre !== actual) return;
   const e = d.estado, idx = PASOS.findIndex(p => p[0] === e.paso);
-  $("#pasos").innerHTML = PASOS.map((p,i) => `<div class="${i<idx?"hecho":i===idx?"actual":""}">${p[1]}</div>`).join("");
+  $("#pasos").innerHTML = PASOS.map((p,i) => `<div class="${i<idx?"hecho":i===idx?"actual":""}"${i === idx ? ' aria-current="step"' : ""}>${p[1]}</div>`).join("");
   $("#titulo").textContent = e.titulo || actual;
   $("#mensaje").textContent = e.mensaje || "";
   $("#progreso").style.width = (e.progreso||0) + "%";
@@ -772,12 +826,32 @@ async function refrescar() {
         </div>`).join("");
     }
   }
+  const secciones = [["panel-estado", "Estado"], ["panel-diagnostico", "Diagnóstico"],
+                      ["panel-limpieza", "Limpieza"], ["panel-guion", "Guion"], ["panel-lotes", "Lotes y exportación"]];
+  const navegacion = secciones.filter(([id]) => !$("#" + id).classList.contains("oculto"));
+  const ruta = $("#ruta-proyecto");
+  const firmaRuta = JSON.stringify(navegacion);
+  if (ruta.dataset.firma !== firmaRuta || !ruta.children.length) {
+    ruta.dataset.firma = firmaRuta;
+    ruta.replaceChildren(...navegacion.map(([id, texto]) => {
+      const enlace = document.createElement("a");
+      enlace.href = "#" + id;
+      enlace.textContent = texto;
+      return enlace;
+    }));
+  }
 }
 
-async function alternar(i) { await api(`/api/proyectos/${encodeURIComponent(actual)}/excluido/${i}`, {method:"POST"}); refrescar(); }
+async function alternar(i) {
+  const r = await fetch(`/api/proyectos/${encodeURIComponent(actual)}/excluido/${i}`, {method:"POST"});
+  if (!r.ok) { avisar(await detalle(r, "No se pudo guardar el corte.")); return; }
+  refrescar();
+}
 async function marcar(n, ok) {
   const datos = new FormData(); datos.append("ok", ok); datos.append("comentario", $("#c"+n).value);
-  await api(`/api/proyectos/${encodeURIComponent(actual)}/lotes/${n}`, {method:"POST", body:datos}); refrescar();
+  const r = await fetch(`/api/proyectos/${encodeURIComponent(actual)}/lotes/${n}`, {method:"POST", body:datos});
+  if (!r.ok) { avisar(await detalle(r, "No se pudo guardar la revisión.")); return; }
+  refrescar();
 }
 let tempExp = null;
 async function exportar(formato) {
@@ -809,10 +883,18 @@ async function vigilarExportar() {
 }
 
 $("#soltar").onclick = () => $("#archivo").click();
+$("#buscar-proyecto").oninput = pintarProyectos;
+$("#btn-abrir-labs").onclick = () => {
+  const opciones = $("#opciones-labs");
+  opciones.open = !opciones.open;
+  if (opciones.open) opciones.querySelector("input").focus();
+};
+$("#opciones-labs").addEventListener("toggle", e => $("#btn-abrir-labs").setAttribute("aria-expanded", String(e.currentTarget.open)));
 $("#archivo").onchange = e => e.target.files[0] && subir(e.target.files[0]);
-["dragover","dragenter"].forEach(ev => $("#soltar").addEventListener(ev, e => { e.preventDefault(); $("#soltar").classList.add("encima"); }));
-["dragleave","drop"].forEach(ev => $("#soltar").addEventListener(ev, e => { e.preventDefault(); $("#soltar").classList.remove("encima"); }));
-$("#soltar").addEventListener("drop", e => e.dataTransfer.files[0] && subir(e.dataTransfer.files[0]));
+const zonaImportar = $(".panel-importar");
+["dragover","dragenter"].forEach(ev => zonaImportar.addEventListener(ev, e => { e.preventDefault(); zonaImportar.classList.add("encima"); }));
+["dragleave","drop"].forEach(ev => zonaImportar.addEventListener(ev, e => { e.preventDefault(); zonaImportar.classList.remove("encima"); }));
+zonaImportar.addEventListener("drop", e => e.dataTransfer.files[0] && subir(e.dataTransfer.files[0]));
 $("#btn-inicio").onclick = () => { actual = null; clearInterval(temporizador); clearInterval(tempRef); mostrar("inicio"); cargarLista(); };
 $("#btn-aprender").onclick = abrirAprender;
 $("#soltar-ref").onclick = () => $("#archivo-ref").click();

@@ -153,6 +153,9 @@ class VozGenerica:
         return destino
 
 
+FALTA_PIPER = "Falta preparar Piper. Revisa las herramientas del equipo y pulsa «Reintentar ahora»."
+
+
 class VozPiper:
     """Voz española provisional con el motor Piper y fonetizador local."""
 
@@ -160,7 +163,7 @@ class VozPiper:
         try:
             from piper import PiperVoice
         except ImportError as error:
-            raise RuntimeError("Falta Piper. Instala la versión de Resumen Editor que incluye la voz local.") from error
+            raise RuntimeError(FALTA_PIPER) from error
         onnx = next(carpeta_modelo.glob("*.onnx"))
         self.voz = PiperVoice.load(onnx)
 

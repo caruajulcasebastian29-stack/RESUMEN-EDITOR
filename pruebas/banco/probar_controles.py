@@ -59,14 +59,16 @@ esperar(lambda: not S._pj_trabajando())
 
 # --- turno: un proyecto espera y se puede pausar mientras espera ---
 pr = P.Proyecto.crear(Path(sys.argv[3]), "proy1")
-S._abiertos["proy1"] = pr
+nombre_proyecto = pr.dir.name
+ruta_proyecto = f"/api/proyectos/{nombre_proyecto}"
+S._abiertos[nombre_proyecto] = pr
 pr.entender = lambda: (_ for _ in ()).throw(RuntimeError("no debía entrar"))
 S._turno.acquire()
-c.post("/api/proyectos/proy1/continuar")
-ok(esperar(lambda: "turno" in (c.get("/api/proyectos/proy1").json()["estado"].get("mensaje") or "")), "proyecto: avisa que espera su turno")
-c.post("/api/proyectos/proy1/detener")
+c.post(ruta_proyecto + "/continuar")
+ok(esperar(lambda: "turno" in (c.get(ruta_proyecto).json()["estado"].get("mensaje") or "")), "proyecto: avisa que espera su turno")
+c.post(ruta_proyecto + "/detener")
 ok(esperar(lambda: not pr.trabajando), "proyecto: se pausa mientras espera")
-ok(c.get("/api/proyectos/proy1").json()["estado"].get("detenido"), "proyecto: queda en pausa")
+ok(c.get(ruta_proyecto).json()["estado"].get("detenido"), "proyecto: queda en pausa")
 S._turno.release()
 
 # --- exportar con avance y cancelar ---
@@ -76,11 +78,11 @@ def exportar_falso(formato, partes, aviso=None, parar=None):
         aviso("Exportando", i); time.sleep(0.05)
     return [Path("a.mp4")]
 pr.exportar = exportar_falso
-ok(c.post("/api/proyectos/proy1/exportar", data={"formato": "youtube"}).status_code == 200, "exportar empieza")
-ok(esperar(lambda: (c.get("/api/proyectos/proy1/exportar").json().get("progreso") or 0) > 5), "exportar: muestra avance")
-ok(c.post("/api/proyectos/proy1/exportar", data={"formato": "youtube"}).status_code == 409, "exportar: no se lanza dos veces")
-c.post("/api/proyectos/proy1/exportar/cancelar")
-ok(esperar(lambda: c.get("/api/proyectos/proy1/exportar").json().get("cancelado")), "exportar: se cancela")
+ok(c.post(ruta_proyecto + "/exportar", data={"formato": "youtube"}).status_code == 200, "exportar empieza")
+ok(esperar(lambda: (c.get(ruta_proyecto + "/exportar").json().get("progreso") or 0) > 5), "exportar: muestra avance")
+ok(c.post(ruta_proyecto + "/exportar", data={"formato": "youtube"}).status_code == 409, "exportar: no se lanza dos veces")
+c.post(ruta_proyecto + "/exportar/cancelar")
+ok(esperar(lambda: c.get(ruta_proyecto + "/exportar").json().get("cancelado")), "exportar: se cancela")
 
 # --- descarga de modelos no pisa el estado de referencias ---
 S._estado_ref(mensaje="REF", progreso=22)
@@ -105,7 +107,7 @@ ok(r.status_code == 409 and r.json()["detail"] == "ocupado", "actualizar: avisa 
 r = c.post("/api/actualizacion", data={"pausar": "true"})
 ok(r.status_code == 200, "actualizar: acepta pausar todo")
 ok(esperar(lambda: aplicado), "actualizar: pausa y luego aplica")
-ok(S.REANUDAR.exists() and "proy1" in S.REANUDAR.read_text(), "actualizar: anota qué retomar")
+ok(S.REANUDAR.exists() and nombre_proyecto in S.REANUDAR.read_text(), "actualizar: anota qué retomar")
 retomado = []
 pr.correr_todo = lambda: retomado.append(1)
 S._reanudar_tras_actualizar()
@@ -116,7 +118,7 @@ aplicado.clear()
 pr2 = P.Proyecto(pr.dir)
 bloqueo = threading.Event()
 pr2.entender = lambda: bloqueo.wait(30)  # un paso muy largo que no se deja pausar
-S._abiertos["proy1"] = pr2
+S._abiertos[nombre_proyecto] = pr2
 pr2.guardar_estado(error=None, detenido=False); pr2.correr_todo()
 time.sleep(0.5)
 c.post("/api/actualizacion", data={"pausar": "true"}); time.sleep(1.5)
