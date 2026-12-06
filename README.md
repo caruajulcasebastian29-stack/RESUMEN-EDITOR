@@ -24,18 +24,17 @@ Jhon no abre una terminal en ningún momento del proceso.
 | Especificación | Escrita |
 | Plan técnico | Escrito y corregido el 26 nov |
 | Pipeline de análisis | Definido y probado |
-| Herramientas de análisis | letmewatch verificado de punta a punta. Local Whisper instalado como plugin, falta conectar el servidor |
+| Herramientas de análisis | Dentro de la app: cortes, música, sonidos, voz, texto en pantalla, encuadre, visión (qwen2.5vl:3b) |
 | Manual de estilo de @AsíPaso | Primer borrador, con lo verificado separado de lo supuesto |
-| Prototipo de interfaz | Ocho pantallas navegables, publicado como artifact |
-| Selección de voces | Aplazada por decisión de Jhon. Enfoque y motor ya decididos |
-| Código de la aplicación | No empezado |
+| Aplicación | **Versión 0.3.6 publicada** (instalador en Releases, se actualiza sola) |
+| Selección de voces | Aplazada por decisión de Jhon. Por ahora, voz genérica de Edge |
+| Mapache animado | Prueba en el banco; falta llevarlo a la app |
 
 ## Bloqueos
 
 1. **La App 1 entrega un MP4 terminado.** Con un MP4 no se puede rehacer un solo lote, porque
    dentro ya no existen el guion, los clips ni el audio por frase. Tiene que exportar la carpeta
    del proyecto. Es el primer cambio pendiente — punto 1 del plan técnico.
-2. **Falta un archivo de video en una carpeta conectada** para correr el pipeline completo.
 
 ## Documentos
 
@@ -50,6 +49,8 @@ Jhon no abre una terminal en ningún momento del proceso.
 | 07 | [Resultado de la prueba](docs/07-resultado-prueba.md) | 60 entradas de 60. Qué campos sirvieron y cuáles fallaron |
 | 08 | [Manual de estilo @AsíPaso](docs/08-manual-estilo-asipaso.md) | Reglas de narración, humor y montaje, con su estado de verificación |
 | 09 | [Pipeline de análisis](docs/09-pipeline-analisis.md) | **Procedimiento vigente.** Quién mide qué y con qué herramienta |
+| 11 | [El cerebro de la app](docs/11-cerebro-de-la-app.md) | Qué aprende la app, cómo y con qué herramientas |
+| 12 | [Encargo para Codex](docs/12-para-codex.md) | Ideas, lo que tiene, lo que falta y qué revisar |
 
 ## Dos principios que salieron de las pruebas
 
