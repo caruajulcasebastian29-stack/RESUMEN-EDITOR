@@ -178,17 +178,78 @@ class Editor(unittest.TestCase):
             self.assertEqual(archivos.huella(final), antes)
             p.escribir("limpieza.json", {"logo": None, "excluidos": []})
             p.montar()
-        mp4, wav, timeline = p.exportar("editable")
+        mp4, wav, timeline, srt = p.exportar("editable")
         archivos.verificar_av(mp4)
         self.assertTrue(wav.is_file())
+        self.assertEqual(srt.read_text(encoding="utf-8"), "1\n00:00:00,000 --> 00:00:02,000\nUna frase.\n")
         with ZipFile(timeline) as archivo:
-            self.assertEqual(set(archivo.namelist()), {"montaje.otio", "medios/frase-0001.mp4", "medios/voz-definitiva.wav"})
+            self.assertEqual(set(archivo.namelist()), {"montaje.otio", "medios/frase-0001.mp4", "medios/voz-definitiva.wav",
+                                                       "subtitulos.srt"})
+            self.assertEqual(archivo.read("subtitulos.srt"), srt.read_bytes())
             linea = archivo.read("montaje.otio").decode()
         self.assertEqual(json.loads(linea)["tracks"]["children"][1]["kind"], "Video")
         if shutil.which("otiotool"):
             import opentimelineio as otio
             resultado = otio.adapters.read_from_string(linea, adapter_name="otio_json")
             self.assertEqual(len(resultado.tracks), 2)
+
+    def test_accion_confirmada_se_ve_en_su_instante_y_se_exporta(self):
+        origen = self.dir / "accion.mp4"
+        ffmpeg("-f", "lavfi", "-i", "color=black:size=160x90:rate=30:duration=6",
+               "-vf", "drawbox=x=30:y=20:w=85:h=40:color=red:t=fill:enable='gte(t,2)*lt(t,2.5)'",
+               "-c:v", "libx264", "-pix_fmt", "yuv420p", origen)
+        p = proyecto.Proyecto.crear(origen)
+        p.escribir("guion.json", {"titulo": "Acción", "frases": [
+            {"id": 1, "texto": "Abre el cajón.", "fuente": [0, 5]},
+            {"id": 2, "texto": "Da un paso atrás.", "fuente": [3, 6]},
+        ]})
+        p.escribir("entender/tomas.json", {"tomas": [{"n": 1, "inicio": 0, "fin": 6}]})
+        p.escribir("entender/diagnostico.json", {})
+        p.escribir("limpieza.json", {"logo": None, "excluidos": []})
+        proyecto.guardar_ajustes({"tamano": [160, 90], "mostrar_mapache": False})
+        (p.dir / "voz").mkdir()
+        for id_ in (1, 2):
+            shutil.copy2(self.voz, p.dir / f"voz/{id_:03d}.wav")
+        from resumen_editor.servidor import app
+        cliente = TestClient(app)
+        url = f"/api/proyectos/{p.dir.name}/frases/1"
+        ancla = {"inicio": 2, "fin": 2.5, "voz": 0.8}
+        self.assertEqual(cliente.post(url, data={"texto": "Abre el cajón.", "ancla": json.dumps(ancla)}).status_code, 200)
+        self.assertEqual(cliente.post(url, data={"texto": "Abre el cajón.", "ancla": '{"inicio":"NaN"}'}).status_code, 422)
+        with patch.object(proyecto, "manual", return_value={}), patch.object(p, "revisar"):
+            p.montar()
+        mp4, _, paquete, srt = p.exportar("editable")
+        registro = p.leer("trabajo/frase_001.json")
+        self.assertEqual(registro["ancla"], ancla)
+        self.assertEqual(registro["trozos"], [[1.2, 3.2]])
+        self.assertIn("00:00:02,133 --> 00:00:04,133\nDa un paso atrás.", srt.read_text(encoding="utf-8"))
+        with ZipFile(paquete) as zip_:
+            linea = json.loads(zip_.read("montaje.otio"))
+        self.assertEqual(linea["tracks"]["children"][1]["children"][0]["metadata"]["momento_imprescindible"], ancla)
+
+        def rojo(instante):
+            datos = subprocess.check_output(["ffmpeg", "-v", "error", "-ss", str(instante), "-i", str(mp4),
+                                            "-frames:v", "1", "-vf", "crop=2:2:60:40", "-pix_fmt", "rgb24",
+                                            "-f", "rawvideo", "-"])
+            return datos[0]
+
+        self.assertLess(rojo(0.5), 20)
+        self.assertGreater(rojo(1.0), 200)
+        self.assertLess(rojo(1.6), 20)
+        huella_mp4, huella_zip = archivos.huella(mp4), archivos.huella(paquete)
+        imposible = {**ancla, "voz": 1.8}
+        self.assertEqual(cliente.post(url, data={"texto": "Abre el cajón.", "ancla": json.dumps(imposible)}).status_code, 200)
+        with patch.object(proyecto, "manual", return_value={}), self.assertRaisesRegex(ValueError, "no cabe en la voz"):
+            p.montar()
+        self.assertEqual(archivos.huella(mp4), huella_mp4)
+        self.assertEqual(archivos.huella(paquete), huella_zip)
+        self.assertEqual(cliente.post(url, data={"texto": "Abre el cajón.", "ancla": json.dumps(ancla)}).status_code, 200)
+        ffmpeg("-f", "lavfi", "-i", "sine=frequency=800:duration=2", p.dir / "voz/001.wav")
+        with patch.object(proyecto, "manual", return_value={}), self.assertRaisesRegex(ValueError, "voz de la frase 1 cambió"):
+            p.montar()
+        self.assertEqual(archivos.huella(mp4), huella_mp4)
+        self.assertEqual(cliente.post(url, data={"texto": "Abre el cajón despacio."}).status_code, 200)
+        self.assertNotIn("ancla", p.leer("guion.json")["frases"][0])
 
     def test_rhubarb_y_mapache(self):
         if not animacion.ejecutable() and not os.environ.get("RE_EXIGIR_RHUBARB"):

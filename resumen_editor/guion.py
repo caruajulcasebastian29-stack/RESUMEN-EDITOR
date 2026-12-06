@@ -12,6 +12,7 @@ Formato en disco (guion.json):
 from __future__ import annotations
 
 import json
+import math
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -37,6 +38,23 @@ class Frase:
     marcas: list[str] = field(default_factory=list)
     fuentes: list | None = None    # varios tramos de origen (el gancho mezcla momentos de toda la película)
     velocidad: str = "normal"      # lenta · normal · rapida (lo decide el guionista)
+    ancla: dict | None = None       # acción confirmada y su instante en la voz de la frase
+    ancla_voz: str | None = None    # huella del WAV sobre el que se confirmó el instante
+
+
+def validar_ancla(datos):
+    mensaje = "Escribe tiempos válidos para el inicio, el fin y el instante en la voz."
+    if (not isinstance(datos, dict) or set(datos) != {"inicio", "fin", "voz"}
+            or any(isinstance(valor, bool) for valor in datos.values())):
+        raise ValueError(mensaje)
+    try:
+        tiempos = {campo: float(datos[campo]) for campo in ("inicio", "fin", "voz")}
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError(mensaje) from None
+    if (not all(math.isfinite(t) and t >= 0 for t in tiempos.values())
+            or tiempos["fin"] <= tiempos["inicio"]):
+        raise ValueError(mensaje)
+    return tiempos
 
 
 def interpretar(id_: int, texto: str, fuente, en_rata: bool) -> tuple[Frase, bool]:
@@ -83,6 +101,9 @@ def cargar(ruta: Path) -> tuple[str, list[Frase]]:
     for i, fr in enumerate(datos["frases"], 1):
         f, en_rata = interpretar(fr.get("id", i), fr["texto"], fr["fuente"], en_rata)
         f.fuentes = fr.get("fuentes")
+        if fr.get("ancla") is not None:
+            f.ancla = validar_ancla(fr["ancla"])
+            f.ancla_voz = fr.get("ancla_voz")
         f.velocidad = fr.get("velocidad", "normal")
         if fr.get("tono") and not f.rata and not f.groseria:
             f.emocion = fr["tono"]

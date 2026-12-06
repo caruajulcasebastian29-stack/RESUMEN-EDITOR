@@ -15,6 +15,8 @@ import math
 import random
 import re
 
+from ..guion import validar_ancla
+
 MALOS = {"negro", "toma_repetida", "fuera_de_evidencia"}
 NO_PELICULA = {"pantalla_negra", "autopromocion", "tarjeta_texto", "otro"}
 
@@ -80,9 +82,28 @@ class Elector:
             return nuevas
         return candidatas
 
+    def _elegir_ancla(self, candidatas, dur, ancla, reservar):
+        ancla = validar_ancla(ancla)
+        inicio, fin, voz = ancla["inicio"], ancla["fin"], ancla["voz"]
+        if fin - inicio + 1e-6 < 1 / 30:
+            raise ValueError("El momento imprescindible debe cubrir al menos un fotograma.")
+        if voz + (fin - inicio) > dur + 1e-6:
+            raise ValueError("La acción imprescindible no cabe en la voz. Acorta la marca o ajusta su momento.")
+        desde = inicio - voz
+        hasta = desde + dur
+        for toma in candidatas:
+            if toma["inicio"] <= desde + 1e-6 and hasta <= toma["fin"] + 1e-6:
+                if reservar:
+                    self.usadas.add(toma["n"])
+                return [(max(desde, toma["inicio"]), min(hasta, toma["fin"]))]
+        raise ValueError("El momento imprescindible y la voz no caben en una toma válida. Revisa el tramo o divide la frase.")
+
     def elegir(self, fuentes: list[tuple[float, float]], texto: str, dur: float,
-               reservar: bool = True, tiempos=None) -> list[tuple[float, float]]:
+               reservar: bool = True, tiempos=None, ancla=None) -> list[tuple[float, float]]:
         """reservar=False para el gancho: sus tomas pueden volver a salir cuando la historia llegue ahí."""
+        if ancla is not None:
+            # Una acción confirmada puede reutilizar una toma. La marca manda sobre el reparto automático.
+            return self._elegir_ancla(self._candidatas(fuentes, math.inf), dur, ancla, reservar)
         n_ideal = max(1, round(dur / self.mediana))
         cand = self._candidatas(fuentes, dur)
         disponible = sum(t["fin"] - t["inicio"] for t in cand)

@@ -20,6 +20,7 @@ from fastapi.responses import JSONResponse
 
 from . import archivos, laboratorio, proyecto as P
 from .config import RAIZ
+from .guion import validar_ancla
 from .turno import TURNO as _turno, turno
 
 app = FastAPI(title="Resumen Editor")
@@ -124,7 +125,7 @@ def continuar(nombre: str):
 
 
 @app.post("/api/proyectos/{nombre}/frases/{numero}")
-def editar_frase(nombre: str, numero: int, texto: str = Form(...)):
+def editar_frase(nombre: str, numero: int, texto: str = Form(...), ancla: str | None = Form(None)):
     p = _p(nombre)
     if p.trabajando or ((ex := _exportes.get(nombre)) and ex["hilo"].is_alive()):
         raise HTTPException(409, "Pausa el trabajo antes de editar el guion.")
@@ -135,10 +136,34 @@ def editar_frase(nombre: str, numero: int, texto: str = Form(...)):
     frase = next((f for f in guion.get("frases", []) if f["id"] == numero), None)
     if frase is None:
         raise HTTPException(404, "No se encontró esa frase.")
-    if texto != frase["texto"]:
+    cambio_texto = texto != frase["texto"]
+    anterior = frase.get("ancla")
+    if ancla is not None:
+        try:
+            datos = json.loads(ancla)
+            nueva = None if datos is None else validar_ancla(datos)
+        except (json.JSONDecodeError, ValueError) as e:
+            raise HTTPException(422, "Revisa los segundos del momento imprescindible.") from e
+    else:
+        nueva = None if cambio_texto else anterior
+    marca_voz = frase.get("ancla_voz") if nueva is not None else None
+    if ancla is not None and nueva is not None:
+        voz = p.dir / f"voz/{numero:03d}.wav"
+        if cambio_texto or not voz.is_file():
+            raise HTTPException(409, "Genera la voz de esta frase antes de confirmar su momento imprescindible.")
+        marca_voz = archivos.huella(voz)
+    if cambio_texto or nueva != anterior or marca_voz != frase.get("ancla_voz"):
         frase["texto"] = texto
+        if nueva is None:
+            frase.pop("ancla", None)
+            frase.pop("ancla_voz", None)
+        else:
+            frase["ancla"] = nueva
+            frase["ancla_voz"] = marca_voz
         p.escribir("guion.json", guion)
-        p.guardar_estado(mensaje="Guion actualizado. Pulsa Reanudar para regenerar la voz y el montaje necesario.",
+        mensaje = ("Al cambiar la frase, vuelve a comprobar su momento imprescindible. " if cambio_texto and anterior
+                   else "Guion actualizado. ")
+        p.guardar_estado(mensaje=mensaje + "Pulsa Reanudar para actualizar el montaje.",
                          montaje_pendiente=True, detenido=True, error=None)
     return {"ok": True}
 
