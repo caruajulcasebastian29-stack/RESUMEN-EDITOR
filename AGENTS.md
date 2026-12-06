@@ -1,12 +1,15 @@
 # Instrucciones para agentes (Codex y otros)
 
-Antes de nada, lee **[docs/12-para-codex.md](docs/12-para-codex.md)**: ahí están las ideas del
-proyecto, lo que la app ya tiene, lo que le falta y el encargo actual.
+Antes de nada, lee **[docs/14-acuerdo-y-reparto.md](docs/14-acuerdo-y-reparto.md)**: es el acuerdo vigente
+con Jhon (qué hace la app, el reparto entre Claude y Codex, las medidas y las reglas). El contexto
+anterior sigue en [docs/12-para-codex.md](docs/12-para-codex.md).
 
 ## Encargo actual
 
-Analizar la app y escribir recomendaciones en `docs/13-recomendaciones-codex.md`. **No cambies el
-código hasta que Jhon apruebe**.
+- **Codex:** corregir lo señalado en [docs/15-revision-rama-codex.md](docs/15-revision-rama-codex.md) y
+  seguir con su parte del reparto (montaje y mezcla, gráficos ASS, exportación editable, montaje de prueba).
+- **Claude:** fase 2 «Aprender y entender la película», buscador de tomas por frase y audición de voces.
+- Cada uno en su rama, con Pull Request hacia `main`. Cuando uno termina, el otro revisa. Jhon aprueba la unión.
 
 ## Reglas del proyecto
 
@@ -18,5 +21,5 @@ código hasta que Jhon apruebe**.
 - No modifiques `instalador/requirements-windows.txt`: obliga a reinstalar todo. Las librerías
   nuevas entran por `resumen_editor/complementos.txt`.
 - Los cambios se prueban en el banco (`pruebas/banco/`, se dispara con `pruebas/pedido.txt`).
-  La versión se publica cambiando `instalador/version.txt`.
+  La versión se publica cambiando `instalador/version.txt`: no la cambies en las ramas de trabajo.
 - No guardes claves en el código.
