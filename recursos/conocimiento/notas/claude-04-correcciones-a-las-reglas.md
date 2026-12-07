@@ -44,3 +44,5 @@ La voz ocupa más del 95 % del video. Las pausas de 1 a 2 segundos no van «cada
 - [prohibido] cada 60 palabras
 - [prohibido] parcero
 - [prohibido] chamo
+- [prohibido] essalud
+- [prohibido] no ps

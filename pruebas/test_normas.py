@@ -108,6 +108,13 @@ class Normas(unittest.TestCase):
         self.assertEqual(len(llamadas), 1)  # solo la nota video-6-ferdan pasó por la IA
         self.assertIn("video-6-ferdan", llamadas[0])
 
+    def test_repetida_con_otras_palabras(self):
+        fija = [regla("La voz del mapache es aguda y muy cantada: tono normal cerca de 190 Hz", "claude-01")]
+        otras = [regla("1. La voz del mapache es aguda y muy cantada, con tono normal de unos 190 Hz y subidas", "v1"),
+                 regla("Habla casi todo el tiempo: entre el 95 y el 99 por ciento del video tiene voz", "v2")]
+        quedan = estudio._limpias(otras, fija, [])
+        self.assertEqual([r["fuente"] for r in quedan], ["v2"])
+
 
 if __name__ == "__main__":
     unittest.main()
