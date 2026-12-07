@@ -24,6 +24,22 @@ from .guion import validar_ancla
 from .turno import TURNO as _turno, turno
 
 app = FastAPI(title="Resumen Editor")
+_servidor = None
+_cerrando = threading.Event()
+_guardia_cierre = threading.Lock()
+
+
+@app.middleware("http")
+async def evitar_trabajos_al_cerrar(request: Request, call_next):
+    origen = request.headers.get("origin")
+    if origen and request.method not in {"GET", "HEAD", "OPTIONS"}:
+        from urllib.parse import urlsplit
+        remoto = urlsplit(origen).netloc.lower()
+        if remoto != request.headers.get("host", "").lower() or urlsplit(origen).hostname not in {"localhost", "127.0.0.1", "::1"}:
+            return JSONResponse(status_code=403, content={"detail": "Abre Resumen Editor desde su ventana."})
+    if _cerrando.is_set() and request.method not in {"GET", "HEAD", "OPTIONS"} and request.url.path != "/api/salir":
+        return JSONResponse(status_code=409, content={"detail": "La app se está cerrando."})
+    return await call_next(request)
 
 
 @app.exception_handler(Exception)
@@ -316,7 +332,7 @@ def ver_ajustes():
 
 
 @app.post("/api/ajustes")
-def cambiar_ajustes(clave_gemini: str = Form(""), motor_voz: str = Form("generica"), acento: str = Form("peru"),
+def cambiar_ajustes(clave_gemini: str = Form(""), motor_voz: str = Form("generica"), acento: str = Form("panama"),
                     mostrar_mapache: bool = Form(False)):
     nuevos = {"motor_voz": motor_voz, "acento": acento, "mostrar_mapache": mostrar_mapache}
     if clave_gemini and not clave_gemini.startswith("••••"):
@@ -418,7 +434,7 @@ def _estado_ref(**campos):
 
 @app.get("/api/referencias")
 def referencias():
-    from .cerebro import aprender
+    from .cerebro import aprender, cola
     fichas = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(aprender.FICHAS.glob("*/ficha.json"))]
     # también los que quedaron a medias (detenidos o con error), para poder quitarlos
     a_medias = [{"video": d.name, **_ref_meta(d.name), "puede_reanudar": _video_de(d.name) is not None}
@@ -434,7 +450,7 @@ def referencias():
     from .cerebro import conocimiento
     base = [{"archivo": f["archivo"], "cortes": f["tomas"]["cortes_por_minuto"],
              "palabras": f["narracion"]["palabras_por_minuto"]} for f in conocimiento.fichas_base()]
-    return {"fichas": fichas, "a_medias": a_medias, "base": base, "manual": manual, "estado": estado}
+    return {"fichas": fichas, "a_medias": a_medias, "base": base, "manual": manual, "estado": estado, "cola": cola.estado()}
 
 
 _ref = {"hilo": None, "parar": threading.Event()}
@@ -443,17 +459,38 @@ _guardia_ref = threading.Lock()
 
 
 def _video_de(video_id: str):
-    """El archivo original de un video de referencia (para reanudarlo)."""
-    from .cerebro import aprender
-    carpeta = aprender.DATOS / "referencias_videos"
-    for v in carpeta.glob("*") if carpeta.exists() else []:
-        if aprender.ident(v) == video_id:
+    """Encuentra una copia propia, un video en cola o una referencia externa anterior."""
+    from .cerebro import aprender, cola
+    interna = aprender.DATOS / "referencias_videos"
+    for v in interna.iterdir() if interna.is_dir() else ():
+        if v.is_file() and aprender.ident(v) == video_id:
             return v
-    return None
+    ruta = _ref_meta(video_id).get("ruta")
+    if ruta:
+        video = Path(ruta)
+        return video if video.is_file() and cola.ident(video) == video_id else None
+    try:
+        extras = json.loads((aprender.DATOS / "referencias_extra.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    coincidencias = set()
+    for extra in extras if isinstance(extras, list) else ():
+        if not isinstance(extra, str):
+            continue
+        try:
+            for video in Path(extra).iterdir():
+                if video.suffix.lower() in cola.EXTENSIONES and video.is_file() and aprender.ident(video) == video_id:
+                    coincidencias.add(video.resolve())
+        except OSError:
+            continue
+    return next(iter(coincidencias), None) if len(coincidencias) == 1 else None
+
 
 
 def _ref_meta(video_id: str, **nuevos):
     from .cerebro import aprender
+    if not video_id or Path(video_id).name != video_id or video_id in {".", ".."}:
+        return {}
     ruta = aprender.FICHAS / video_id / "referencia.json"
     if not ruta.is_file():
         return {}
@@ -473,7 +510,10 @@ def _siguiente_ref():
             video = _video_de(ruta.parent.name)
             if video:
                 candidatos.append((meta["hora"], video))
-    return min(candidatos, default=(None, None))[1]
+    if candidatos:
+        return min(candidatos, key=lambda c: c[0])[1]
+    from .cerebro import cola
+    return cola.siguiente()
 
 
 REINTENTOS = 3          # veces que un trabajo largo se reintenta solo antes de pedir ayuda
@@ -502,9 +542,11 @@ def _con_reintentos(hacer, avisar, parar: threading.Event):
                 time.sleep(1)
 
 
-def _empezar_estudio(destino) -> None:
-    from .cerebro import aprender
+def _empezar_estudio(destino, video_id=None) -> None:
+    from .cerebro import aprender, cola
     _ref["parar"].clear()
+    _estado_ref(video_id=video_id or (cola.ident(destino) if cola.en_cola(destino) else aprender.ident(destino)),
+                pausado=False)
 
     def aviso(m, p):
         if _ref["parar"].is_set():
@@ -518,15 +560,22 @@ def _empezar_estudio(destino) -> None:
 
     def trabajo():
         actual = destino
+        siguiente_id = video_id
         while actual:
-            ident = aprender.ident(actual)
+            de_carpeta = cola.en_cola(actual) or bool(siguiente_id and siguiente_id.startswith("carpeta-"))
+            ident = siguiente_id or (cola.ident(actual) if de_carpeta else aprender.ident(actual))
+            if de_carpeta:
+                archivos.guardar_json(aprender.FICHAS / ident / "referencia.json",
+                                      {"archivo": actual.name, "foco": "todo", "estado": "analizando", "ruta": str(actual)})
             meta = _ref_meta(ident, estado="analizando")
             titulo = meta.get("archivo", actual.name)
 
             def hacer():
                 with turno(revisar=esperando):
+                    if _ref["parar"].is_set():
+                        raise P.Cancelado()
                     _estado_ref(mensaje="Empezando")
-                    aprender.aprender(actual, aviso=aviso)
+                    aprender.aprender(actual, aviso=aviso, video_id=ident)
 
             try:
                 _estado_ref(video=titulo, video_id=ident, error=None, detalle=None,
@@ -534,7 +583,14 @@ def _empezar_estudio(destino) -> None:
                 _con_reintentos(hacer, lambda m: _estado_ref(mensaje=m), _ref["parar"])
                 _ref_meta(ident, estado="para revisar")
                 _estado_ref(mensaje=f"Análisis completo: {titulo}", progreso=100)
-                if not meta:
+                if de_carpeta:
+                    cola.terminado(actual)
+                try:
+                    if de_carpeta:
+                        cola.limpiar_audio(actual, video_id=ident)
+                except OSError as error:
+                    print(f"No se pudo limpiar el audio temporal: {error}", flush=True)
+                if not meta and not _cerrando.is_set():
                     _repasar()
             except P.Cancelado:
                 _ref_meta(ident, estado="en pausa")
@@ -544,8 +600,11 @@ def _empezar_estudio(destino) -> None:
                 import traceback
                 _ref_meta(ident, estado="error", error=str(e))
                 _estado_ref(error=str(e), detalle=traceback.format_exc()[-1500:])
+                if de_carpeta and cola.en_cola(actual):
+                    cola.fallido(actual, str(e))
             with _guardia_ref:
-                actual = _siguiente_ref()
+                actual = None if _ref["parar"].is_set() or _cerrando.is_set() else _siguiente_ref()
+                siguiente_id = None
                 if actual is None:
                     _ref["hilo"] = None
     _ref["hilo"] = threading.Thread(target=trabajo, daemon=True)
@@ -554,13 +613,62 @@ def _empezar_estudio(destino) -> None:
 
 @app.post("/api/referencias/reanudar/{video_id}")
 def reanudar_referencia(video_id: str):
-    if _ref["hilo"] is not None and _ref["hilo"].is_alive():
-        raise HTTPException(409, "Ya está estudiando otro video; espera o pausa ese primero.")
-    v = _video_de(video_id)
-    if v is None:
-        raise HTTPException(404, "No encontré el video original; vuelve a soltarlo en la caja.")
-    _empezar_estudio(v)
+    with _guardia_ref:
+        if _ref["hilo"] is not None and _ref["hilo"].is_alive():
+            raise HTTPException(409, "Ya está estudiando otro video; espera o pausa ese primero.")
+        v = _video_de(video_id)
+        if v is None:
+            raise HTTPException(404, "No encontré el video original. Comprueba que sigue en la carpeta.")
+        _empezar_estudio(v, video_id)
     return {"ok": True}
+
+
+def _arrancar_cola():
+    if not _cerrando.is_set() and not (_ref["hilo"] and _ref["hilo"].is_alive()):
+        siguiente = _siguiente_ref()
+        if siguiente:
+            _empezar_estudio(siguiente)
+
+
+@app.post("/api/referencias/carpeta")
+def agregar_carpeta_referencias(carpeta: str = Form(...)):
+    from .cerebro import cola
+    if not carpeta.strip():
+        raise HTTPException(422, "Escribe la carpeta de los videos.")
+    with _guardia_ref:
+        try:
+            resumen = cola.agregar_carpeta(Path(carpeta.strip()))
+        except OSError as error:
+            raise HTTPException(422, str(error)) from error
+        _arrancar_cola()
+    return resumen
+
+
+@app.post("/api/referencias/cola/reanudar")
+def reanudar_cola():
+    with _guardia_ref:
+        _arrancar_cola()
+    return {"ok": True}
+
+
+@app.post("/api/referencias/cola/reintentar")
+def reintentar_cola():
+    from .cerebro import cola
+    with _guardia_ref:
+        n = cola.reintentar_fallidos()
+        _arrancar_cola()
+    return {"reintentados": n}
+
+
+@app.post("/api/referencias/cola/cancelar")
+def cancelar_cola():
+    from .cerebro import cola
+    with _guardia_ref:
+        cola.vaciar()
+        if str(_estado_ref().get("video_id", "")).startswith("carpeta-"):
+            _ref["parar"].set()
+    return {"ok": True}
+
 
 
 @app.get("/api/referencias/{video_id}/informe")
@@ -668,9 +776,72 @@ def nueva_referencia(video: UploadFile = File(...), foco: str = Form("todo")):
 _est = {"hilo": None, "parar": threading.Event()}
 
 
+_importacion = {"hilo": None, "parar": threading.Event(), "carpeta": None, "progreso": 0}
+_guardia_importacion = threading.Lock()
+
+
+def _importacion_activa():
+    return bool(_importacion["hilo"] and _importacion["hilo"].is_alive())
+
+
+@app.get("/api/conocimiento/importar")
+def ver_importacion():
+    return {k: v for k, v in _importacion.items() if k not in {"hilo", "parar"}} | {"trabajando": _importacion_activa()}
+
+
+@app.post("/api/conocimiento/importar")
+def iniciar_importacion(carpeta: str = Form(...)):
+    from .cerebro import analisis_previos
+    ruta = Path(carpeta.strip()).resolve()
+    try:
+        if not carpeta.strip() or not analisis_previos.carpetas(ruta):
+            raise ValueError("En esa carpeta no hay análisis con transcripción.")
+    except (OSError, ValueError) as error:
+        raise HTTPException(422, str(error)) from error
+    with _guardia_importacion:
+        if _importacion_activa():
+            raise HTTPException(409, "Ya se está importando otra carpeta.")
+        _importacion["parar"].clear()
+        _importacion.update(carpeta=str(ruta), progreso=0, mensaje="Esperando su turno…", error=None, pausado=False,
+                            cancelado=False, resultado=None)
+
+        def aviso(m, p):
+            if _importacion["parar"].is_set():
+                raise P.Cancelado()
+            _importacion.update(mensaje=m, progreso=round(p, 2))
+
+        def trabajar():
+            try:
+                with turno(revisar=lambda: aviso("Esperando su turno…", 0)):
+                    aviso("Leyendo los análisis…", 0)
+                    resultado = analisis_previos.importar(ruta, aviso)
+                _importacion.update(resultado=resultado, progreso=100, mensaje="Análisis importados")
+            except P.Cancelado:
+                cancelada = _importacion["cancelado"]
+                _importacion.update(pausado=not cancelada,
+                                    mensaje="Importación cancelada." if cancelada else "Importación en pausa.")
+            except Exception as error:
+                _importacion.update(error=str(error), mensaje="No se pudo terminar la importación.")
+
+        hilo = threading.Thread(target=trabajar, daemon=True)
+        _importacion["hilo"] = hilo
+        hilo.start()
+    return {"ok": True}
+
+
+@app.post("/api/conocimiento/importar/pausar")
+@app.post("/api/conocimiento/importar/cancelar")
+def parar_importacion(request: Request):
+    with _guardia_importacion:
+        if _importacion_activa():
+            _importacion["cancelado"] = request.url.path.endswith("/cancelar")
+            _importacion["parar"].set()
+    return {"ok": True}
+
+
 def _repasar(forzar: bool = False) -> None:
     from .cerebro import estudio
-    if _est["hilo"] is not None and _est["hilo"].is_alive():
+    if _cerrando.is_set() or (_est["hilo"] is not None and _est["hilo"].is_alive()):
         return
 
     _est["parar"].clear()
@@ -682,6 +853,7 @@ def _repasar(forzar: bool = False) -> None:
     def trabajo():
         def hacer():
             with turno(revisar=lambda: aviso("", 0)):
+                aviso("", 0)
                 estudio.estudiar(aviso=aviso, forzar=forzar)
         try:
             _con_reintentos(hacer, lambda m: estudio._estado(mensaje=m, error=None), _est["parar"])
@@ -698,7 +870,10 @@ def _repasar(forzar: bool = False) -> None:
 def ver_estudio():
     from .cerebro import estudio
     e = estudio.estado()
+    persistido = e.get("trabajando")
     e["trabajando"] = _est["hilo"] is not None and _est["hilo"].is_alive()
+    if not e["trabajando"] and (persistido or e.get("interrumpido")):
+        e.update(pausado=True, mensaje="El estudio se interrumpió. Pulsa «Reanudar» para continuar.")
     if e.get("trabajando") and _turno.locked() and e.get("progreso", 0) <= 1:
         e["mensaje"] = "Esperando su turno…"
     return e
@@ -722,7 +897,7 @@ def pausar_estudio():
 @app.post("/api/estudio/reanudar")
 def reanudar_estudio():
     from .cerebro import estudio
-    estudio._estado(pausado=False)
+    estudio._estado(pausado=False, interrumpido=False)
     _repasar(forzar=True)
     return {"ok": True}
 
@@ -778,7 +953,7 @@ def ver_personaje():
     archivo = e.get("archivo")
     e["puede_reintentar"] = (not e["trabajando"] and bool(archivo) and (e.get("error") or e.get("pausado")
                              or (0 < (e.get("progreso") or 0) < 100))
-                             and (personaje_videos() / archivo).exists())
+                             and _clip_para_reanudar(e).is_file())
     return {"perfil": personaje.perfil(), "clips": clips, "estado": e}
 
 
@@ -808,7 +983,8 @@ def _empezar_personaje(destino: Path, rol: str) -> None:
 
     def trabajo():
         try:
-            _estado_pj(archivo=destino.name, rol=rol, error=None, detalle=None, pausado=False,
+            _estado_pj(archivo=destino.name, ruta=str(destino) if destino.parent != personaje_videos() else None,
+                       rol=rol, error=None, detalle=None, pausado=False,
                        mensaje="Empezando", progreso=1)
             _con_reintentos(hacer, lambda m: _estado_pj(mensaje=m), _pj["parar"])
             _estado_pj(mensaje=f"Personaje actualizado con {destino.name}. Ahora repasa lo nuevo.", progreso=100)
@@ -836,6 +1012,22 @@ async def nuevo_clip_personaje(video: UploadFile = File(...), rol: str = Form("t
     return {"ok": True}
 
 
+@app.post("/api/personaje/ruta")
+def nuevo_clip_personaje_ruta(ruta: str = Form(...), rol: str = Form("todo")):
+    from .cerebro import cola
+    if _pj_trabajando():
+        raise HTTPException(409, "Ya está estudiando un clip del personaje.")
+    video = Path(ruta).resolve()
+    if not video.is_file() or video.suffix.lower() not in cola.EXTENSIONES or rol not in {"calma", "rabia", "todo"}:
+        raise HTTPException(422, "Selecciona un video válido y su modo de actuación.")
+    _empezar_personaje(video, rol)
+    return {"ok": True}
+
+
+def _clip_para_reanudar(e):
+    return Path(e["ruta"]) if e.get("ruta") else personaje_videos() / Path(e.get("archivo") or "").name
+
+
 @app.post("/api/personaje/pausar")
 def pausar_personaje():
     if _pj["hilo"] is not None and _pj["hilo"].is_alive():
@@ -849,7 +1041,7 @@ def reintentar_personaje():
     if _pj_trabajando():
         raise HTTPException(409, "Ya está trabajando.")
     e = _estado_pj()
-    destino = personaje_videos() / (e.get("archivo") or "")
+    destino = _clip_para_reanudar(e)
     if not e.get("archivo") or not destino.exists():
         raise HTTPException(404, "No encontré el clip; vuelve a soltarlo en la caja.")
     _empezar_personaje(destino, e.get("rol") or "todo")
@@ -868,7 +1060,8 @@ def _rehacer_perfil() -> None:
                     personaje.armar_perfil()
                 _estado_pj(mensaje="Personalidad actualizada.", progreso=100)
             else:
-                personaje.PERFIL.unlink(missing_ok=True)
+                if not (personaje.perfil() or {}).get("editado_a_mano"):
+                    personaje.PERFIL.unlink(missing_ok=True)
                 _estado_pj(mensaje="", progreso=0, archivo=None, error=None)
             _repasar()
         except Exception as e:
@@ -895,15 +1088,31 @@ def _al_arrancar() -> None:
         if ia.disponible():
             break
         time.sleep(5)
-    _reanudar_tras_actualizar()
+    antiguo = estudio._estado()
+    interrumpido = bool(antiguo.get("trabajando")) and not (_est["hilo"] and _est["hilo"].is_alive())
+    if interrumpido:
+        estudio._estado(trabajando=False, interrumpido=True, mensaje="El estudio se interrumpió al cerrar la app.")
     if not ia.disponible():
         return
+    _reanudar_tras_actualizar()
+    with _guardia_ref:
+        guardado = _estado_ref()
+        previo = guardado.get("video_id")
+        if (not (_ref["hilo"] and _ref["hilo"].is_alive()) and previo
+                and _ref_meta(previo).get("estado") == "analizando"):
+            v = _video_de(previo)
+            if v is not None:
+                _empezar_estudio(v, previo)
+        elif not guardado.get("pausado"):
+            _arrancar_cola()
     try:
         hay = set(ia.instalados())
         if any(m not in hay and m + ":latest" not in hay for k, m in ia.MODELOS.items() if k != "experto"):
             return  # faltan modelos: primero se descargan desde la ventana
-        if not estudio.estado().get("al_dia"):
-            _repasar()
+        if interrumpido or estudio._estado().get("interrumpido") or (
+            not estudio._estado().get("pausado") and not estudio.estado().get("al_dia")
+        ):
+            _repasar(forzar=interrumpido or bool(estudio._estado().get("interrumpido")))
     except Exception:
         pass
 
@@ -925,7 +1134,8 @@ def _trabajos() -> dict:
             "personaje": _pj["hilo"] is not None and _pj["hilo"].is_alive(),
             "proyectos": [n for n, p in _abiertos.items() if p.trabajando],
             "exportando": [n for n, x in _exportes.items() if x["hilo"].is_alive()],
-            "descarga": _descarga["hilo"] is not None and _descarga["hilo"].is_alive()}
+            "descarga": _descarga["hilo"] is not None and _descarga["hilo"].is_alive(),
+            "importacion": _importacion["carpeta"] if _importacion_activa() else None}
 
 
 def _hay_trabajo(t: dict) -> bool:
@@ -946,6 +1156,8 @@ def _pausar_todo() -> dict:
         _exportes[n]["parar"].set()
     if t["descarga"]:
         _descarga["parar"].set()
+    if t["importacion"]:
+        _importacion["parar"].set()
     return t
 
 
@@ -957,7 +1169,6 @@ def _reanudar_tras_actualizar() -> None:
         t = json.loads(REANUDAR.read_text(encoding="utf-8"))
     except Exception:
         t = {}
-    REANUDAR.unlink(missing_ok=True)
     try:
         for n in t.get("proyectos") or []:
             if (P.PROYECTOS / n).is_dir():
@@ -967,10 +1178,11 @@ def _reanudar_tras_actualizar() -> None:
         if t.get("referencia"):
             v = _video_de(t["referencia"])
             if v is not None:
-                _empezar_estudio(v)
+                with _guardia_ref:
+                    _empezar_estudio(v, t["referencia"])
         if t.get("personaje"):
             e = _estado_pj()
-            destino = personaje_videos() / (e.get("archivo") or "")
+            destino = _clip_para_reanudar(e)
             if e.get("archivo") and destino.exists():
                 _empezar_personaje(destino, e.get("rol") or "todo")
         if t.get("estudio"):
@@ -979,6 +1191,12 @@ def _reanudar_tras_actualizar() -> None:
             _repasar(forzar=True)
         if t.get("descarga"):
             descargar_modelos()
+        for n, opciones in (t.get("exportaciones") or {}).items():
+            if (P.PROYECTOS / n).is_dir():
+                exportar(n, opciones["formato"], opciones["partes"])
+        if t.get("importacion"):
+            iniciar_importacion(t["importacion"])
+        REANUDAR.unlink(missing_ok=True)
     except Exception as e:
         print(f"[error] al reanudar tras actualizar: {e}", flush=True)
 
@@ -1035,6 +1253,39 @@ def hacer_actualizacion(pausar: bool = Form(False)):
 def cancelar_actualizacion():
     _act["cancelar"].set()
     return {"ok": True}
+
+
+@app.post("/api/salir")
+def cerrar_app():
+    if _servidor is None:
+        raise HTTPException(503, "El cierre está disponible al abrir la app normalmente.")
+    with _guardia_cierre:
+        if _cerrando.is_set():
+            return {"ok": True}
+        if _act["hilo"] and _act["hilo"].is_alive():
+            raise HTTPException(409, "Espera a que termine la actualización.")
+        t = _trabajos()
+        t["exportaciones"] = {n: {k: _exportes[n]["estado"][k] for k in ("formato", "partes")}
+                             for n in t["exportando"]}
+        if _hay_trabajo(t):
+            archivos.guardar_json(REANUDAR, t)
+        _cerrando.set()
+        _pausar_todo()
+
+        def apagar():
+            import time
+            time.sleep(0.5)  # permite que el navegador reciba la respuesta
+            while _hay_trabajo(_trabajos()):
+                time.sleep(0.5)
+            _servidor.should_exit = True
+
+        threading.Thread(target=apagar, daemon=True).start()
+    return {"ok": True}
+
+
+@app.get("/api/salir")
+def estado_cierre():
+    return {"cerrando": _cerrando.is_set(), "trabajos": _trabajos()}
 
 
 @app.post("/api/pausar_todo")
@@ -1109,12 +1360,14 @@ def version():
 
 def abrir(puerto: int = 8765, ventana: bool = True) -> None:
     import uvicorn
+    global _servidor
     from . import complementos
     complementos.en_segundo_plano()  # herramientas nuevas de esta versión
     threading.Thread(target=_al_arrancar, daemon=True).start()
     if ventana:
         threading.Timer(1.5, lambda: webbrowser.open(f"http://127.0.0.1:{puerto}")).start()
-    uvicorn.run(app, host="127.0.0.1", port=puerto, log_level="warning")
+    _servidor = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=puerto, log_level="warning"))
+    _servidor.run()
 
 
 if __name__ == "__main__":

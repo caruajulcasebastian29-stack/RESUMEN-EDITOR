@@ -32,8 +32,8 @@ def ident(video: Path) -> str:
     return re.sub(r"[^a-z0-9]+", "-", video.stem.lower()).strip("-")[:60]
 
 
-def aprender(video: Path, aviso=None) -> dict:
-    vid = ident(video)
+def aprender(video: Path, aviso=None, *, video_id: str | None = None) -> dict:
+    vid = video_id or ident(video)
     carpeta = FICHAS / vid
     carpeta.mkdir(parents=True, exist_ok=True)
     final = carpeta / "ficha.json"

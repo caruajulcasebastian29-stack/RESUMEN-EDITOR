@@ -236,15 +236,19 @@ def armar_perfil(aviso=None) -> dict:
     if aviso:
         aviso("Escribiendo la personalidad del personaje", 92)
     todas = [x for c in clips for x in c["lineas"]]
-    lineas = "\n".join(f"- {x['registro']} · {','.join(x['recursos'])} · «{x['texto']}» · {x['por_que_da_risa']}"
-                       for x in todas)[:12000]
-    roles = ", ".join(f"{c['archivo']} = {_rol_texto(c['rol'])}" for c in clips)
-    r = ia.estructurado(PEDIDO_PERFIL.format(n=len(todas), roles=roles, medidas=_medidas(todas), lineas=lineas),
-                        Perfil, papel="escritor", sistema=SISTEMA, contexto=12288, temperatura=0.5)
-    p = {**json.loads(r.model_dump_json()), "numeros": numeros(todas),
-         "clips": [{"video": c["video"], "archivo": c["archivo"], "rol": c["rol"], "frases": len(c["lineas"])}
-                   for c in clips]}
-    PERFIL.write_text(json.dumps(p, ensure_ascii=False, indent=1), encoding="utf-8")
+    p = perfil()
+    if not p or p.get("editado_a_mano") is not True:
+        lineas = "\n".join(f"- {x['registro']} · {','.join(x['recursos'])} · «{x['texto']}» · {x['por_que_da_risa']}"
+                           for x in todas)[:12000]
+        roles = ", ".join(f"{c['archivo']} = {_rol_texto(c['rol'])}" for c in clips)
+        r = ia.estructurado(PEDIDO_PERFIL.format(n=len(todas), roles=roles, medidas=_medidas(todas), lineas=lineas),
+                            Perfil, papel="escritor", sistema=SISTEMA, contexto=12288, temperatura=0.5)
+        p = r.model_dump(mode="json")
+    p["numeros"] = numeros(todas)
+    p["clips"] = [{"video": c["video"], "archivo": c["archivo"], "rol": c["rol"], "frases": len(c["lineas"])}
+                  for c in clips]
+    from ..archivos import guardar_json
+    guardar_json(PERFIL, p)
     return p
 
 

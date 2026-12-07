@@ -37,7 +37,9 @@ class MemoriaFalsa:
     def borrar_video(self, vid):
         self.filas = [f for f in self.filas if f["video"] != vid]
 
-    def guardar_filas(self, filas):
+    def guardar_filas(self, filas, *, reemplazar_video=None, revisar=None):
+        revisar()
+        self.borrar_video(reemplazar_video)
         self.filas += filas
         return len(filas)
 
@@ -68,7 +70,7 @@ class AnalisisPrevios(unittest.TestCase):
         fs = ap.filas(a)
         self.assertEqual(fs[0]["funcion"], "gancho")
         self.assertEqual({f["funcion"] for f in fs}, {"gancho", "narracion_real", "nota"})
-        self.assertTrue(all(f["video"] == "previo:base-7" for f in fs))
+        self.assertTrue(all(f["video"] == "previo:" + a["clave_memoria"] for f in fs))
         self.assertTrue(all(set(f) == {"video", "inicio", "funcion", "recurso", "frase", "por_que", "tono"} for f in fs))
 
     def test_importar_dos_veces_no_duplica(self):
@@ -82,6 +84,12 @@ class AnalisisPrevios(unittest.TestCase):
         self.assertEqual(len(r1["videos"]), 2)
         self.assertEqual(r1["filas"], r2["filas"])
         self.assertEqual(len(mem.filas), n)
+
+    def test_dos_analisis_de_la_misma_duracion_conservan_claves_distintas(self):
+        otro = carpeta_analisis(self.raiz, "video 8", 121.5)
+        a, b = (ap.leer(p, BASE) for p in (self.raiz / "video 7", otro))
+        self.assertEqual(a["id"], b["id"])
+        self.assertNotEqual(a["clave_memoria"], b["clave_memoria"])
 
     def test_carpeta_inexistente_o_vacia(self):
         with self.assertRaises(FileNotFoundError):

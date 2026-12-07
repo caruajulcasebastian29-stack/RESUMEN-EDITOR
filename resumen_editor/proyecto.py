@@ -48,7 +48,7 @@ PASOS = ["entender", "limpieza", "guion", "voz", "montaje", "revision", "lotes"]
 
 
 def ajustes() -> dict:
-    base = {"motor_voz": "piper", "acento": "peru", "clave_gemini": "", "voz_base": "Algenib",
+    base = {"motor_voz": "piper", "acento": "panama", "clave_gemini": "", "voz_base": "Algenib",
             "tamano": [1920, 1080], "mostrar_mapache": False}
     if AJUSTES.exists():
         base.update(json.loads(AJUSTES.read_text(encoding="utf-8")))

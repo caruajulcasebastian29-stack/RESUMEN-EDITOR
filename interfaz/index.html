@@ -181,6 +181,34 @@
       <div class="acciones"><button id="btn-detener-ref" class="oculto">⏸ Pausar</button>
         <button id="btn-reanudar-ref" class="oculto">▶ Reanudar</button></div>
     </div>
+    <div class="panel">
+      <h2>Estudiar una carpeta de videos</h2>
+      <form id="form-cola">
+        <label>Carpeta de los resúmenes <input name="carpeta" value="C:\cnt" required></label>
+        <button type="submit" class="principal">Agregar a la cola</button>
+      </form>
+      <div id="estado-cola" role="status"></div>
+      <ul id="lista-cola"></ul>
+      <div class="acciones">
+        <button id="btn-cola-reanudar" type="button">Reanudar cola</button>
+        <button id="btn-cola-reintentar" type="button">Reintentar fallidos</button>
+        <button id="btn-cola-cancelar" type="button">Cancelar cola</button>
+      </div>
+    </div>
+    <div class="panel">
+      <h2>Importar análisis hechos antes</h2>
+      <form id="form-importar-conocimiento">
+        <label>Carpeta de los análisis <input name="carpeta" value="C:\cnt\analisis" required></label>
+        <div class="acciones">
+          <button id="btn-importar-conocimiento" type="submit" class="principal">Importar análisis</button>
+          <button id="btn-importar-pausar" type="button">Pausar</button>
+          <button id="btn-importar-reintentar" type="button">Reintentar</button>
+          <button id="btn-importar-cancelar" type="button">Cancelar</button>
+        </div>
+      </form>
+      <div id="estado-importar" role="status"></div>
+      <ul id="resultado-importar"></ul>
+    </div>
     <div class="panel"><h2>Lo que ha aprendido</h2><div id="manual"></div></div>
     <div class="panel"><h2>Videos estudiados</h2><div class="lista" id="fichas"></div></div>
     <div class="panel"><h2>Conocimiento de fábrica</h2>
@@ -277,6 +305,7 @@
   <div class="acciones">
     <button id="btn-copiar-informe" class="principal">Copiar informe de fallas</button>
     <button id="btn-abrir-carpeta">Abrir la carpeta de la app</button>
+    <button id="btn-salir" class="peligro">Cerrar la app</button>
   </div>
   <p style="color:var(--suave);font-size:13px">Si algo falla, pulsa «Copiar informe de fallas» y pégalo en el chat: trae la versión, el estado de cada trabajo y los últimos errores. No incluye tus claves.</p>
   <p id="ayuda-msg" class="aviso"></p>
@@ -402,6 +431,8 @@ async function pintarAprender() {
   $("#btn-reanudar-ref").onclick = () => reanudarReferencia(e.video_id);
   if (e.interrumpido && !e.error) $("#estado-ref").innerHTML = `En pausa: ${esc(e.video||"")} (${e.progreso||0} %). Lo ya estudiado está guardado; pulsa «Reanudar» para seguir desde ahí.`;
   pintarCerebro();
+  pintarCola(d.cola || {}, e.trabajando);
+  pintarImportacion().catch(() => {});
   $("#base").innerHTML = (d.base||[]).map(b => `<div class="frase">${esc(b.archivo)} · ${b.cortes} cortes/min · ${b.palabras} palabras/min</div>`).join("");
   const m = d.manual || {}, r = x => x ? `${x.mediana} <span style="color:var(--suave)">(${x.min}–${x.max})</span>` : "—";
   $("#manual").innerHTML = m.videos_estudiados ? `
@@ -430,6 +461,39 @@ async function pintarAprender() {
     <button class="chico peligro" onclick="quitarReferencia('${esc(x.video)}')">Quitar</button></div>`);
   $("#fichas").innerHTML = filas.concat(medias).join("") || "<p style='color:var(--suave)'>Ninguno todavía.</p>";
 }
+function pintarCola(cola, trabajando) {
+  const pendientes = cola.pendientes || [], fallidos = Object.entries(cola.fallidos || {});
+  $("#estado-cola").textContent = `${pendientes.length} en cola · ${cola.hechos || 0} estudiados · ${fallidos.length} con error`;
+  $("#lista-cola").innerHTML = pendientes.map(p => `<li>${esc(p)}</li>`).concat(
+    fallidos.map(([nombre, error]) => `<li>${esc(nombre)} · ${esc(error)}</li>`)).join("");
+  $("#btn-cola-reanudar").disabled = trabajando || !pendientes.length;
+  $("#btn-cola-reintentar").disabled = !fallidos.length;
+  $("#btn-cola-cancelar").disabled = !pendientes.length;
+}
+
+let ultimaCarpetaImportada = "";
+async function pintarImportacion() {
+  const d = await api("/api/conocimiento/importar");
+  $("#estado-importar").textContent = d.error || [d.mensaje, d.trabajando ? `${d.progreso || 0} %` : ""].filter(Boolean).join(" · ");
+  if (d.carpeta) ultimaCarpetaImportada = d.carpeta;
+  $("#btn-importar-conocimiento").disabled = d.trabajando;
+  $("#btn-importar-pausar").disabled = !d.trabajando;
+  $("#btn-importar-cancelar").disabled = !d.trabajando;
+  $("#btn-importar-reintentar").disabled = d.trabajando || !(d.error || d.pausado || d.cancelado);
+  $("#resultado-importar").innerHTML = (d.resultado?.videos || []).map(x =>
+    `<li>${esc(x.nombre)} · ${x.ventanas} fragmentos ${x.con_gancho ? "· incluye gancho" : ""}</li>`).join("");
+}
+
+async function pedirTrabajo(url, body, actualizar) {
+  try {
+    const r = await fetch(url, {method:"POST", body});
+    if (!r.ok) { avisar(await detalle(r, "No se pudo iniciar la acción.")); return; }
+    await actualizar();
+  } catch (e) {
+    avisar("No se pudo comunicar con Resumen Editor.");
+  }
+}
+
 const linea = (t, x) => x ? `<div class="frase">${t}: ${x.mediana} <span style="color:var(--suave)">(${x.min}–${x.max}, ${x.videos} videos)</span></div>` : "";
 async function reanudarReferencia(id) {
   const r = await fetch(`/api/referencias/reanudar/${encodeURIComponent(id)}`, {method:"POST"});
@@ -891,10 +955,64 @@ $("#btn-abrir-labs").onclick = () => {
 };
 $("#opciones-labs").addEventListener("toggle", e => $("#btn-abrir-labs").setAttribute("aria-expanded", String(e.currentTarget.open)));
 $("#archivo").onchange = e => e.target.files[0] && subir(e.target.files[0]);
-const zonaImportar = $(".panel-importar");
-["dragover","dragenter"].forEach(ev => zonaImportar.addEventListener(ev, e => { e.preventDefault(); zonaImportar.classList.add("encima"); }));
-["dragleave","drop"].forEach(ev => zonaImportar.addEventListener(ev, e => { e.preventDefault(); zonaImportar.classList.remove("encima"); }));
-zonaImportar.addEventListener("drop", e => e.dataTransfer.files[0] && subir(e.dataTransfer.files[0]));
+const zonaImportar = $(".importar-principal");
+["dragover","dragenter"].forEach(ev => zonaImportar.addEventListener(ev, e => {
+  e.preventDefault();
+  zonaImportar.closest(".panel-importar").classList.add("encima");
+}));
+zonaImportar.addEventListener("dragleave", e => {
+  if (!zonaImportar.contains(e.relatedTarget)) zonaImportar.closest(".panel-importar").classList.remove("encima");
+});
+zonaImportar.addEventListener("drop", e => {
+  e.preventDefault();
+  zonaImportar.closest(".panel-importar").classList.remove("encima");
+  if (e.dataTransfer.files[0]) subir(e.dataTransfer.files[0]);
+});
+$("#form-cola").onsubmit = e => {
+  e.preventDefault();
+  pedirTrabajo("/api/referencias/carpeta", new FormData(e.currentTarget), pintarAprender);
+};
+for (const accion of ["reanudar", "reintentar", "cancelar"]) {
+  $(`#btn-cola-${accion}`).onclick = () => pedirTrabajo(`/api/referencias/cola/${accion}`, undefined, pintarAprender);
+}
+const rutaImportar = "/api/conocimiento/importar";
+$("#form-importar-conocimiento").onsubmit = e => {
+  e.preventDefault();
+  pedirTrabajo(rutaImportar, new FormData(e.currentTarget), pintarImportacion);
+};
+$("#btn-importar-reintentar").onclick = () => {
+  const datos = new FormData();
+  datos.set("carpeta", ultimaCarpetaImportada);
+  pedirTrabajo(rutaImportar, datos, pintarImportacion);
+};
+for (const accion of ["pausar", "cancelar"]) {
+  $(`#btn-importar-${accion}`).onclick = () => pedirTrabajo(`${rutaImportar}/${accion}`, undefined, pintarImportacion);
+}
+$("#btn-salir").onclick = async () => {
+  if (!confirm("¿Cerrar Resumen Editor y reanudar el trabajo al abrirlo de nuevo?")) return;
+  const boton = $("#btn-salir");
+  boton.disabled = true;
+  try {
+    const r = await fetch("/api/salir", {method:"POST"});
+    if (!r.ok) {
+      $("#ayuda-msg").textContent = await detalle(r, "No se pudo cerrar la app.");
+      boton.disabled = false;
+      return;
+    }
+    $("#ayuda-msg").textContent = "Guardando el avance. La app se cerrará al terminar el paso en curso.";
+    const comprobar = async () => {
+      try {
+        const estado = await fetch("/api/salir", {cache:"no-store"});
+        if (estado.ok) { setTimeout(comprobar, 2000); return; }
+      } catch (_) {}
+      $("#ayuda-msg").textContent = "Resumen Editor está cerrado. Puedes cerrar esta pestaña.";
+    };
+    setTimeout(comprobar, 1500);
+  } catch (_) {
+    $("#ayuda-msg").textContent = "No se pudo comunicar con Resumen Editor.";
+    boton.disabled = false;
+  }
+};
 $("#btn-inicio").onclick = () => { actual = null; clearInterval(temporizador); clearInterval(tempRef); mostrar("inicio"); cargarLista(); };
 $("#btn-aprender").onclick = abrirAprender;
 $("#soltar-ref").onclick = () => $("#archivo-ref").click();

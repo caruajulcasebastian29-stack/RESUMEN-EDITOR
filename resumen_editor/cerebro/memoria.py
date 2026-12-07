@@ -57,18 +57,31 @@ def _limpio(texto: str) -> str:
     return texto.replace("'", "")
 
 
-def guardar_filas(filas: list[dict]) -> int:
+def guardar_filas(filas: list[dict], *, reemplazar_video: str | None = None, revisar=None) -> int:
     """Añade filas ya armadas (video, inicio, funcion, recurso, frase, por_que, tono)."""
     if not filas:
         return 0
     vecs = []
     for i in range(0, len(filas), 32):  # de a pocos: la tarjeta de 4 GB no aguanta cientos de golpe
+        if revisar:
+            revisar()
         vecs += ia.vectores([_texto({**f, "por_que_funciona": f["por_que"]}) for f in filas[i:i + 32]])
+    if len(vecs) != len(filas):
+        raise ValueError("La memoria recibió un número incorrecto de vectores.")
+    if revisar:
+        revisar()
     for f, v in zip(filas, vecs):
         f["vector"] = v
     db = _db()
     if TABLA in db.table_names():
-        db.open_table(TABLA).add(filas)
+        tabla = db.open_table(TABLA)
+        if reemplazar_video is None:
+            tabla.add(filas)
+        else:
+            claves = ["video", "inicio", "funcion", "frase"]
+            filas = list({tuple(f[k] for k in claves): f for f in filas}.values())
+            (tabla.merge_insert(claves).when_matched_update_all().when_not_matched_insert_all()
+             .when_not_matched_by_source_delete(f"video = '{_limpio(reemplazar_video)}'").execute(filas))
     else:
         db.create_table(TABLA, filas)
     return len(filas)

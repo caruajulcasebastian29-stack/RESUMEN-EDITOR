@@ -15,7 +15,9 @@ Nada de esto depende de una película concreta.
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import re
 from pathlib import Path
 
@@ -77,7 +79,8 @@ def leer(carpeta: Path, base: list[dict] | None = None) -> dict:
     duracion = ficha.get("duracion_s") or info.get("duracion_s") or (segs[-1]["fin"] if segs else None)
     fabrica = reconocer(duracion, base)
     ident = fabrica["video"] if fabrica else re.sub(r"[^a-z0-9]+", "-", carpeta.name.lower()).strip("-")
-    nombre = fabrica["archivo"] if fabrica else carpeta.name
+    nombre = carpeta.name
+    clave = hashlib.sha256(os.path.normcase(str(carpeta.resolve())).encode()).hexdigest()[:32]
 
     gancho = " ".join(s["texto"] for s in segs if s["inicio"] < GANCHO_S).strip()
     ventanas, actual = [], None
@@ -99,13 +102,13 @@ def leer(carpeta: Path, base: list[dict] | None = None) -> dict:
             linea = re.sub(r"[*`]", "", linea.lstrip("-0123456789. ")).strip()
             if len(linea) >= 25:
                 notas.append(linea[:600])
-    return {"id": ident, "nombre": nombre, "carpeta": carpeta.name, "de_fabrica": bool(fabrica),
+    return {"id": ident, "clave_memoria": clave, "nombre": nombre, "carpeta": carpeta.name, "de_fabrica": bool(fabrica),
             "duracion": duracion, "gancho": gancho, "ventanas": ventanas, "notas": notas}
 
 
 def filas(a: dict) -> list[dict]:
     """Las filas para la memoria (mismo formato que `memoria.guardar_filas`)."""
-    vid = PREFIJO + a["id"]
+    vid = PREFIJO + a["clave_memoria"]
     salida = []
     if a["gancho"]:
         salida.append({"video": vid, "inicio": 0.0, "funcion": "gancho", "recurso": "gancho real",
@@ -133,9 +136,9 @@ def importar(raiz: Path, aviso=None) -> dict:
     for i, c in enumerate(lista):
         aviso(f"Leyendo {c.name}", 100 * i / len(lista))
         a = leer(c, base)
-        memoria.borrar_video(PREFIJO + a["id"])  # volver a importar reemplaza, no duplica
-        n = memoria.guardar_filas(filas(a))
-        hechas.append({"carpeta": c.name, "video": a["id"], "nombre": a["nombre"], "de_fabrica": a["de_fabrica"],
+        n = memoria.guardar_filas(filas(a), reemplazar_video=PREFIJO + a["clave_memoria"],
+                                  revisar=lambda: aviso(f"Guardando {c.name}", 100 * i / len(lista)))
+        hechas.append({"carpeta": c.name, "video": a["clave_memoria"], "nombre": a["nombre"], "de_fabrica": a["de_fabrica"],
                        "filas": n, "ventanas": len(a["ventanas"]), "con_gancho": bool(a["gancho"])})
     aviso("Análisis importados", 100)
     return {"carpeta": str(raiz), "videos": hechas, "filas": sum(h["filas"] for h in hechas)}

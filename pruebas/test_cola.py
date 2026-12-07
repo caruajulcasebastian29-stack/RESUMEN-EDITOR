@@ -84,10 +84,14 @@ class Cola(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             cola.agregar_carpeta(self.dir / "no-existe")
 
-    def test_mismo_ident_que_aprender(self):
-        from resumen_editor.cerebro import aprender
-        for n in ("video 1.1.mp4", "video bad cat vercion panameña.mp4", "Mi Abuelo (2016) - FERDAN.mp4"):
-            self.assertEqual(cola.ident(Path(n)), aprender.ident(Path(n)))
+    def test_distingue_archivos_homonimos_y_reemplazo(self):
+        primero = self.dir / "video 1.1.mp4"
+        homonimo = self.dir / "sub" / primero.name
+        homonimo.write_bytes(b"otro")
+        inicio = cola.ident(primero)
+        self.assertNotEqual(inicio, cola.ident(homonimo))
+        primero.write_bytes(b"reemplazado")
+        self.assertNotEqual(inicio, cola.ident(primero))
 
 
 if __name__ == "__main__":

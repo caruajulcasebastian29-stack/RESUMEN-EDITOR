@@ -23,7 +23,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Instalar dependencias de las pruebas
-        run: python -m pip install "fastapi" "httpx" "python-multipart" "numpy" "pillow" "opentimelineio"
+        run: python -m pip install "fastapi" "httpx" "python-multipart" "numpy" "pillow" "opentimelineio" "lancedb"
       - name: Preparar herramientas en Windows
         if: runner.os == 'Windows'
         shell: pwsh
@@ -54,7 +54,7 @@ jobs:
       - name: Comprobar sintaxis Python
         run: python -m compileall -q resumen_editor pruebas
       - name: Probar importación, continuación y render
-        run: python -m unittest -v pruebas.test_flujo_editor
+        run: python -m unittest -v pruebas.test_flujo_editor pruebas.test_fase2 pruebas.test_cola pruebas.test_normas pruebas.test_analisis_previos pruebas.test_continuidad_editor
 
   instalador:
     needs: piloto

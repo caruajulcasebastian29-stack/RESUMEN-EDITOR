@@ -14,6 +14,7 @@ El servidor es quien la recorre (docs/19, contrato para Codex).
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -28,8 +29,11 @@ _candado = threading.Lock()
 
 
 def ident(video: Path) -> str:
-    """El mismo identificador que usa `aprender.ident` (sin importar aprender, que carga modelos)."""
-    return re.sub(r"[^a-z0-9]+", "-", Path(video).stem.lower()).strip("-")[:60]
+    """Separa fuentes homónimas y versiones reemplazadas de un archivo."""
+    ruta = Path(video).resolve()
+    st = ruta.stat()
+    identidad = f"{os.path.normcase(str(ruta))}\0{st.st_size}\0{st.st_mtime_ns}"
+    return "carpeta-" + hashlib.sha256(identidad.encode()).hexdigest()[:32]
 
 
 def _leer() -> dict:
@@ -57,7 +61,7 @@ def _orden(p: Path):
 
 def agregar_carpeta(carpeta: Path) -> dict:
     """Pone en la cola los videos de la carpeta (sin entrar en subcarpetas) que aún no tienen ficha."""
-    carpeta = Path(carpeta)
+    carpeta = Path(carpeta).resolve()
     if not carpeta.is_dir():
         raise FileNotFoundError(f"No se encuentra la carpeta: {carpeta}")
     videos = sorted((p for p in carpeta.iterdir() if p.is_file() and p.suffix.lower() in EXTENSIONES), key=_orden)
@@ -66,15 +70,22 @@ def agregar_carpeta(carpeta: Path) -> dict:
         en_cola = set(d["pendientes"])
         nuevos, saltados = [], []
         for v in videos:
+            v = v.resolve()
             ruta = str(v)
             if ya_estudiado(v) or ruta in en_cola:
                 saltados.append(v.name)
                 continue
             d["pendientes"].append(ruta)
+            en_cola.add(ruta)
             d["fallidos"].pop(ruta, None)
             nuevos.append(v.name)
         _guardar(d)
     return {"agregados": nuevos, "saltados": saltados, "pendientes": len(d["pendientes"])}
+
+
+def en_cola(ruta: Path) -> bool:
+    with _candado:
+        return str(ruta.resolve()) in _leer()["pendientes"]
 
 
 def siguiente() -> Path | None:
@@ -84,6 +95,12 @@ def siguiente() -> Path | None:
         while d["pendientes"]:
             ruta = Path(d["pendientes"][0])
             if ruta.is_file():
+                if ya_estudiado(ruta):
+                    _sacar(ruta, d)
+                    if str(ruta) not in d["hechos"]:
+                        d["hechos"].append(str(ruta))
+                    _guardar(d)
+                    continue
                 return ruta
             d["fallidos"][str(ruta)] = "El archivo ya no está en la carpeta."
             d["pendientes"].pop(0)
@@ -135,10 +152,10 @@ def vaciar() -> None:
         _guardar(d)
 
 
-def limpiar_audio(ruta: Path) -> int:
+def limpiar_audio(ruta: Path, *, video_id: str | None = None) -> int:
     """Borra voz.wav y musica.wav del estudio de ese video, solo si su ficha ya está guardada.
     Devuelve los bytes liberados."""
-    carpeta = FICHAS / ident(ruta)
+    carpeta = FICHAS / (video_id or ident(ruta))
     if not (carpeta / "ficha.json").is_file():
         return 0
     libres = 0

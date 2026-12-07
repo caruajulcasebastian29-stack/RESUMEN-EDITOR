@@ -26,12 +26,14 @@ from enum import Enum
 from pydantic import BaseModel, Field
 
 from . import conocimiento, ia, memoria
+from ..archivos import guardar_json
 from .aprender import DATOS, FICHAS
 
 CARPETA = DATOS / "cerebro"
 REGLAS = CARPETA / "reglas.json"
 EXAMEN = CARPETA / "examen.json"
 ESTADO = CARPETA / "estudio_estado.json"
+REPASO_PARCIAL = CARPETA / "repaso-parcial.json"
 PREFIJO = "regla:"
 PREGUNTAS = 24
 APRUEBA = 0.75
@@ -120,7 +122,7 @@ def _estado(**cambios) -> dict:
     e = json.loads(ESTADO.read_text(encoding="utf-8")) if ESTADO.exists() else {}
     if cambios:
         e.update(cambios)
-        ESTADO.write_text(json.dumps(e, ensure_ascii=False, indent=1), encoding="utf-8")
+        guardar_json(ESTADO, e)
     return e
 
 
@@ -344,11 +346,20 @@ def _responder(pregunta: str, por_tema: dict) -> str:
 
 
 def _examen(por_tema: dict, aviso, preguntas: list[dict] | None = None, base: float = 65, ancho: float = 25) -> dict:
+    fase = CARPETA / f"examen-parcial-{int(base)}.json"
+    firma = hashlib.sha256(json.dumps([por_tema, preguntas], sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    try:
+        previo = json.loads(fase.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        previo = {}
+    if previo.get("firma") == firma:
+        preguntas = previo["preguntas"]
     if preguntas is None:
         trozos = [t for t in conocimiento.trozos_notas() if len(t.get("texto", "")) > 80]
         random.Random(7).shuffle(trozos)
         preguntas = []
-        for t in trozos[:PREGUNTAS]:
+        for i, t in enumerate(trozos[:PREGUNTAS]):
+            aviso(f"Preparando pregunta {i + 1}", base)
             texto = f"({t.get('archivo', '')} · {t.get('seccion', '')}) {t['texto']}"
             try:
                 q = ia.estructurado(PEDIDO_PREGUNTA.format(texto=texto), Pregunta, papel="rapido",
@@ -356,7 +367,11 @@ def _examen(por_tema: dict, aviso, preguntas: list[dict] | None = None, base: fl
             except ia.ErrorIA:
                 continue
             preguntas.append({**json.loads(q.model_dump_json()), "fuente": t.get("archivo", ""), "texto": texto})
+    guardar_json(fase, {"firma": firma, "preguntas": preguntas})
     for k, p in enumerate(preguntas):
+        if "correcta" in p:
+            continue
+        aviso(f"Examen: pregunta {k + 1} de {len(preguntas)}", base + ancho * k / len(preguntas))
         try:
             p["alumno"] = _responder(p["pregunta"], por_tema)
             j = ia.estructurado(PEDIDO_JUEZ.format(pregunta=p["pregunta"], correcta=p["respuesta"], alumno=p["alumno"]),
@@ -365,6 +380,7 @@ def _examen(por_tema: dict, aviso, preguntas: list[dict] | None = None, base: fl
         except (ia.ErrorIA, TimeoutError, OSError) as e:  # una pregunta que se cuelga no tumba el examen
             p.setdefault("alumno", "")
             p["correcta"], p["falta"] = False, f"no respondió a tiempo ({type(e).__name__})"
+        guardar_json(fase, {"firma": firma, "preguntas": preguntas})
         aviso(f"Examen: pregunta {k + 1} de {len(preguntas)}", base + ancho * (k + 1) / len(preguntas))
     nota = sum(p["correcta"] for p in preguntas) / max(1, len(preguntas))
     return {"nota": round(nota, 2), "aprobado": nota >= APRUEBA, "preguntas": preguntas}
@@ -390,10 +406,15 @@ def estudiar(aviso=None, forzar: bool = False) -> dict:
     h = huella()
     if not forzar and _estado().get("huella") == h and REGLAS.exists():
         return estado()
-    _estado(trabajando=True, error=None, pausado=False, mensaje="Empezando a estudiar", progreso=1)
+    _estado(trabajando=True, error=None, pausado=False, interrumpido=False, mensaje="Empezando a estudiar", progreso=1)
     try:
         conocimiento.sembrar()
-        por_tema = _juntar(_leer_y_sacar_reglas(av), av)
+        parcial = json.loads(REPASO_PARCIAL.read_text(encoding="utf-8")) if REPASO_PARCIAL.exists() else {}
+        if parcial.get("huella") == h:
+            por_tema = parcial["por_tema"]
+        else:
+            por_tema = _juntar(_leer_y_sacar_reglas(av), av)
+            guardar_json(REPASO_PARCIAL, {"huella": h, "por_tema": por_tema})
         REGLAS.write_text(json.dumps({"por_tema": por_tema}, ensure_ascii=False, indent=1), encoding="utf-8")
         _guardar_en_memoria(por_tema)
         ex = _examen(por_tema, av)
@@ -404,7 +425,9 @@ def estudiar(aviso=None, forzar: bool = False) -> dict:
                                      "fuente": p["fuente"]} for p in falladas]
             REGLAS.write_text(json.dumps({"por_tema": por_tema}, ensure_ascii=False, indent=1), encoding="utf-8")
             _guardar_en_memoria(por_tema)
-            repaso = _examen(por_tema, av, [dict(p) for p in falladas], base=90, ancho=5)
+            repaso = _examen(por_tema, av,
+                             [{k: v for k, v in p.items() if k not in {"correcta", "falta", "alumno"}} for p in falladas],
+                             base=90, ancho=5)
             ex["repaso"] = {"nota": repaso["nota"], "preguntas": len(falladas)}
             ex["nota_final"] = round((len(ex["preguntas"]) - len(falladas) +
                                       sum(p["correcta"] for p in repaso["preguntas"])) / len(ex["preguntas"]), 2)
@@ -414,6 +437,9 @@ def estudiar(aviso=None, forzar: bool = False) -> dict:
         av("Creando su modelo propio en Ollama", 96)
         ia.crear_modelo(ia.MODELOS["experto"], ia.MODELOS["rapido"], sistema_experto(por_tema))
         _estado(huella=h, trabajando=False, mensaje="Estudio terminado", progreso=100)
+        REPASO_PARCIAL.unlink(missing_ok=True)
+        for base in (65, 90):
+            (CARPETA / f"examen-parcial-{base}.json").unlink(missing_ok=True)
     except Exception as e:
         if type(e).__name__ != "Cancelado":
             _estado(trabajando=False, error=str(e))
