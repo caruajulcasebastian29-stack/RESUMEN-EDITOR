@@ -1,3 +1,5 @@
+Prioridad: manda
+
 # Voz y personalidad del mapache (medido por Claude en la película completa del doblaje panameño de Bad Cat)
 
 Fuente: 85 minutos de la película, voz separada de la música y medida frase por frase. Todos los personajes del doblaje hablan con el mismo acento y la misma actitud, así que todo vale como modelo del mapache.

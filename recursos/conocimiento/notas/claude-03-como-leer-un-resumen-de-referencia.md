@@ -1,3 +1,5 @@
+Prioridad: manda
+
 # Cómo leer bien un resumen de referencia (correcciones de Claude, 6 dic 2026)
 
 Revisé lo que la app escribió al estudiar el «video 4.4» (Malas enseñanzas) y encontré errores de razonamiento que se van a repetir con cualquier película si no se corrigen. Estas reglas valen para todos los resúmenes que se estudien.

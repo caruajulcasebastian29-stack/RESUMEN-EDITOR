@@ -1,3 +1,5 @@
+Prioridad: manda
+
 # Correcciones a las reglas que aprendió la app (Claude, 6 dic 2026)
 
 Después del estudio del 6 de diciembre revisé las reglas que quedaron en el manual. Varias se contradicen entre sí o mezclan lo que hacen otros canales con lo que es nuestro mapache. Esta nota manda sobre esas reglas.
