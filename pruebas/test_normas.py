@@ -115,6 +115,18 @@ class Normas(unittest.TestCase):
         quedan = estudio._limpias(otras, fija, [])
         self.assertEqual([r["fuente"] for r in quedan], ["v2"])
 
+    def test_examen_pregunta_por_las_reglas_que_mandan_con_su_respuesta_exacta(self):
+        (conocimiento.CARPETA / "notas" / "claude-04-correcciones.md").write_text(
+            "Prioridad: manda\n\n- [humor] Las reacciones cortas no avanzan la historia.\n", encoding="utf-8")
+
+        def falso(pedido, modelo, **kw):  # la IA se equivoca a propósito en la respuesta
+            return estudio.Pregunta(pregunta="¿Las reacciones avanzan la historia?", respuesta="Sí, la avanzan")
+        ia.estructurado = falso
+        p = estudio._preguntas_de_normas()
+        self.assertEqual(len(p), 1)
+        self.assertEqual(p[0]["respuesta"], "Las reacciones cortas no avanzan la historia.")
+        self.assertEqual(p[0]["fuente"], "claude-04-correcciones")
+
 
 if __name__ == "__main__":
     unittest.main()
