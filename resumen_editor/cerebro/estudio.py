@@ -88,6 +88,17 @@ números cuando los haya. Cada regla con su mejor ejemplo.
 
 {reglas}"""
 
+PEDIDO_JUNTAR_CON_NORMAS = """Estas son reglas del tema «{tema}» sacadas de distintos videos. Hay REGLAS QUE MANDAN
+(correcciones revisadas): se quedan tal cual, aunque las otras tengan más fuentes. De las otras, quita TODA regla
+que contradiga a una que manda o que diga lo mismo que ella; junta las que dicen lo mismo y deja como máximo
+{cupo} reglas generales, claras y con números cuando los haya. Cada regla con su mejor ejemplo.
+
+REGLAS QUE MANDAN (no las repitas en tu respuesta):
+{normas}
+
+OTRAS REGLAS:
+{reglas}"""
+
 PEDIDO_PREGUNTA = """De este fragmento de un análisis, saca UNA pregunta concreta que un editor del canal debería
 saber responder, con su respuesta correcta y corta.
 
@@ -128,6 +139,20 @@ def estado() -> dict:
     except Exception:
         pass
     return e
+
+
+MARCA_MANDA = "prioridad: manda"
+
+
+def normas() -> set[str]:
+    """Notas que mandan sobre las demás: las que empiezan con la línea «Prioridad: manda».
+    Son correcciones revisadas a mano; al juntar reglas no pueden perder por tener menos fuentes."""
+    salida = set()
+    for r in sorted((conocimiento.CARPETA / "notas").glob("*.md")):
+        cabeza = [x.strip().lower() for x in r.read_text(encoding="utf-8").splitlines() if x.strip()][:3]
+        if any(x.lstrip("#> *").startswith(MARCA_MANDA) for x in cabeza):
+            salida.add(r.stem)
+    return salida
 
 
 def _fuentes() -> list[tuple[str, str]]:
@@ -191,9 +216,14 @@ def _juntar(crudas: list[dict], aviso) -> dict:
     por_tema: dict[str, list[dict]] = {}
     for r in crudas:
         por_tema.setdefault(r["tema"], []).append(r)
+    mandan = normas()
     final = {}
     for k, (tema, rs) in enumerate(sorted(por_tema.items())):
-        if len(rs) <= 4:
+        fijas = [{**r, "manda": True} for r in rs if r.get("fuente") in mandan]
+        if fijas:
+            otras = [r for r in rs if r.get("fuente") not in mandan]
+            final[tema] = fijas + _filtrar_con_normas(tema, fijas, otras, max(0, 10 - len(fijas)))
+        elif len(rs) <= 4:
             final[tema] = rs
         else:
             fuentes = sorted({r["fuente"] for r in rs})
@@ -208,6 +238,21 @@ def _juntar(crudas: list[dict], aviso) -> dict:
                 final[tema] = rs
         aviso(f"Ordenando lo aprendido ({tema})", 50 + 15 * (k + 1) / len(por_tema))
     return final
+
+
+def _filtrar_con_normas(tema: str, fijas: list[dict], otras: list[dict], cupo: int) -> list[dict]:
+    """Las reglas de las demás fuentes que no contradicen a las que mandan (como máximo «cupo»)."""
+    if not otras or not cupo:
+        return []
+    fuentes = sorted({r["fuente"] for r in otras})
+    lista = "\n".join(f"- [{r['fuente']}] {r['regla']} (ej.: {r['ejemplo']}; cuándo: {r['cuando']})" for r in otras)
+    try:
+        j = ia.estructurado(PEDIDO_JUNTAR_CON_NORMAS.format(
+            tema=tema, cupo=cupo, normas="\n".join(f"- {r['regla']}" for r in fijas), reglas=lista[:9000]),
+            Reglas, papel="rapido", sistema=SISTEMA_ESTUDIO, contexto=8192)
+    except ia.ErrorIA:  # si no pudo filtrarlas, quedan solo las que mandan: mejor pocas que contradictorias
+        return []
+    return [{**json.loads(x.model_dump_json()), "fuente": f"{len(fuentes)} fuentes"} for x in j.reglas][:cupo]
 
 
 def _texto_reglas(por_tema: dict) -> str:
