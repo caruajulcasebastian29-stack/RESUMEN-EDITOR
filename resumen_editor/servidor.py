@@ -575,7 +575,10 @@ def _empezar_estudio(destino, video_id=None) -> None:
                     if _ref["parar"].is_set():
                         raise P.Cancelado()
                     _estado_ref(mensaje="Empezando")
-                    aprender.aprender(actual, aviso=aviso, video_id=ident)
+                    if de_carpeta:
+                        aprender.aprender(actual, aviso=aviso, video_id=ident)
+                    else:
+                        aprender.aprender(actual, aviso=aviso)
 
             try:
                 _estado_ref(video=titulo, video_id=ident, error=None, detalle=None,
@@ -1107,8 +1110,9 @@ def _al_arrancar() -> None:
             _arrancar_cola()
     try:
         hay = set(ia.instalados())
-        if any(m not in hay and m + ":latest" not in hay for k, m in ia.MODELOS.items() if k != "experto"):
-            return  # faltan modelos: primero se descargan desde la ventana
+        requeridos = (ia.MODELOS[k] for k in ("rapido", "embeddings"))
+        if any(m not in hay and m + ":latest" not in hay for m in requeridos):
+            return  # el examen no necesita el modelo de imagen ni el de redacción
         if interrumpido or estudio._estado().get("interrumpido") or (
             not estudio._estado().get("pausado") and not estudio.estado().get("al_dia")
         ):

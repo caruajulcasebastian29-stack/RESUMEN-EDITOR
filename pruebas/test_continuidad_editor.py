@@ -48,10 +48,10 @@ class Continuidad(unittest.TestCase):
         video = carpeta / "Mi Resumen.mp4"
         video.write_bytes(b"original")
         archivos.guardar_json(self.raiz / "referencias_extra.json", [str(carpeta)])
-        self.assertEqual(s._video_de("mi-resumen"), video)
+        self.assertTrue(s._video_de("mi-resumen").samefile(video))
         with patch.object(s, "_empezar_estudio") as iniciar:
             self.assertEqual(self.cliente.post("/api/referencias/reanudar/mi-resumen").status_code, 200)
-            iniciar.assert_called_once_with(video, "mi-resumen")
+            iniciar.assert_called_once_with(video.resolve(), "mi-resumen")
 
     def test_cola_estudia_homonimos_y_no_borra_fuentes(self):
         def ficticio(video, aviso, *, video_id):
@@ -102,7 +102,7 @@ class Continuidad(unittest.TestCase):
     def test_estado_huerfano_se_muestra_y_se_retoma_al_arrancar(self):
         estudio._estado(trabajando=True, progreso=70, mensaje="Examen: pregunta 5")
         from resumen_editor.cerebro import ia
-        with patch.object(ia, "disponible", return_value=True), patch.object(ia, "instalados", return_value=list(ia.MODELOS.values())), patch.object(s, "_repasar") as repasar:
+        with patch.object(ia, "disponible", return_value=True), patch.object(ia, "instalados", return_value=[ia.MODELOS["rapido"], ia.MODELOS["embeddings"]]), patch.object(s, "_repasar") as repasar:
             self.assertTrue(self.cliente.get("/api/estudio").json()["pausado"])
             s._al_arrancar()
             repasar.assert_called_once_with(forzar=True)
