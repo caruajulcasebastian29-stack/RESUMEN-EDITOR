@@ -27,3 +27,20 @@ Las reglas de cortes del manual se contradicen (cada 2–3 s, 41 por minuto, 25�
 
 ## Pausas
 La voz ocupa más del 95 % del video. Las pausas de 1 a 2 segundos no van «cada minuto» por regla: van solo antes de un remate, después de un giro fuerte o en un momento triste.
+
+## Reglas que la app usa tal cual
+- [cortes] Toma típica de 1,2 a 2,5 segundos; en el gancho se corta más rápido que en el resto.
+- [cortes] Una toma dura más (3 a 5 segundos) solo con motivo: el remate de un chiste, una reacción del mapache, una escena triste o un plano que necesita verse completo.
+- [cortes] Los cortes siguen a la imagen y al ritmo de la voz, no a un número fijo de palabras.
+- [narracion] Más o menos cada 30 segundos, un «pero» que complique la historia.
+- [narracion] La voz ocupa más del 95 % del video; las pausas de 1 a 2 segundos van solo antes de un remate, después de un giro fuerte o en un momento triste.
+- [humor] Ironía sí, pero que se entienda a la primera, con frases cortas.
+- [humor] Nada de groserías crudas: solo en 2 o 3 estallidos por video, cortadas a la mitad con un sonido encima; en lo demás, «¡Qué vaina!», «¡Ahuevao!», «¿En serio, papá?».
+- [personaje] Cómo se ve el mapache lo decide su propio perfil; de los avatares de otros canales solo se aprende cuándo aparecen (una reacción corta, en una esquina que no tape caras ni subtítulos).
+- [prohibido] tranqui mana
+- [prohibido] polo turquesa
+- [prohibido] pelo rizado
+- [prohibido] ronca
+- [prohibido] cada 60 palabras
+- [prohibido] parcero
+- [prohibido] chamo

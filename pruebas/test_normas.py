@@ -65,6 +65,49 @@ class Normas(unittest.TestCase):
         self.assertEqual(len(r), 2)
         self.assertNotIn("manda", r[0])
 
+    def test_reglas_escritas_y_prohibidas(self):
+        texto = "Prioridad: manda\n\n- [voz] La voz es aguda y cantada.\n- [prohibido] tranqui mana\n" \
+                "- [inventado] no es tema\n- texto sin tema\n"
+        reglas, prohibido = estudio.escritas(texto)
+        self.assertEqual([(r["tema"], r["regla"]) for r in reglas], [("voz", "La voz es aguda y cantada.")])
+        self.assertEqual(prohibido, ["tranqui mana"])
+
+    def test_lo_prohibido_y_lo_repetido_se_quita(self):
+        (conocimiento.CARPETA / "notas" / "claude-04-correcciones.md").write_text(
+            "Prioridad: manda\n\n- [personaje] El mapache es el narrador.\n- [prohibido] polo turquesa\n"
+            "- [prohibido] Tranqui mana\n", encoding="utf-8")
+        ia.estructurado = lambda *a, **kw: estudio.Reglas(reglas=[])
+        crudas = [regla("El mapache es el narrador.", "claude-04-correcciones", "personaje"),
+                  regla("1. El mapache es el narrador", "video-1", "personaje"),
+                  regla("Usa un muñeco con POLO TURQUESA encima", "video-2", "personaje"),
+                  regla("Dice «tranqui maná» cada 10 s", "video-3", "humor"),
+                  regla("Pone rótulos con nombres", "video-4", "humor")]
+        r = estudio._juntar(crudas, lambda m, p: None)
+        self.assertEqual([x["regla"] for x in r["personaje"]], ["El mapache es el narrador."])
+        self.assertEqual([x["regla"] for x in r["humor"]], ["Pone rótulos con nombres"])
+
+    def test_la_nota_con_reglas_escritas_no_pasa_por_la_ia(self):
+        (conocimiento.CARPETA / "notas" / "claude-04-correcciones.md").write_text(
+            "Prioridad: manda\n\n# Correcciones\n- [voz] La voz es aguda.\n", encoding="utf-8")
+        (conocimiento.CARPETA / "notas" / "otra.md").unlink()
+        llamadas = []
+
+        def falso(pedido, modelo, **kw):
+            llamadas.append(pedido)
+            return estudio.Reglas(reglas=[estudio.Regla(tema="voz", regla="La voz es ronca", ejemplo="e", cuando="c")])
+        ia.estructurado = falso
+        antes = estudio._fuentes
+        estudio._fuentes = lambda: [(r.stem, r.read_text(encoding="utf-8"))
+                                    for r in sorted((conocimiento.CARPETA / "notas").glob("*.md"))]
+        try:
+            crudas = estudio._leer_y_sacar_reglas(lambda m, p: None)
+        finally:
+            estudio._fuentes = antes
+        de_norma = [r for r in crudas if r["fuente"] == "claude-04-correcciones"]
+        self.assertEqual([r["regla"] for r in de_norma], ["La voz es aguda."])
+        self.assertEqual(len(llamadas), 1)  # solo la nota video-6-ferdan pasó por la IA
+        self.assertIn("video-6-ferdan", llamadas[0])
+
 
 if __name__ == "__main__":
     unittest.main()

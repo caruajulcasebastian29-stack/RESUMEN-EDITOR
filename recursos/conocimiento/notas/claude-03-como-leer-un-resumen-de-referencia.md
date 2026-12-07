@@ -34,3 +34,9 @@ En el video 4.4 la app marcó dos «mascotas del canal» que no existen: una era
 
 ## 8. Las técnicas tienen que salir de la evidencia
 Cada técnica propuesta tiene que explicar lo que pasa en esa frase o en ese plano. Repetir la misma técnica genérica («usar una pausa o un cambio de energía») en varias frases distintas no enseña nada. Si no hay nada concreto que aprender de un momento, no se propone.
+
+## Reglas que la app usa tal cual
+- [gancho] El gancho dura de 15 a 40 segundos y termina con el anuncio del título; después de eso ya no hay más gancho.
+- [cierre] El cierre es solo el final del video: «Eso fue [título]», la pregunta al público y la intriga si hay secuela.
+- [personaje] El mapache solo aparece en nuestros videos; las mascotas o avatares de los canales de referencia no son el mapache.
+- [humor] Las reacciones cortas del narrador (2 a 3 segundos, en primera persona) no avanzan la historia; de otros canales se aprende cuándo van, y el mapache las dice en su versión apta para YouTube.

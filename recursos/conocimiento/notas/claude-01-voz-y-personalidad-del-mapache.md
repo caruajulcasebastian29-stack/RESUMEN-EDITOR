@@ -11,6 +11,7 @@ Fuente: 85 minutos de la película, voz separada de la música y medida frase po
 - No usa jerga peruana: nada de «pata» ni de «causa».
 
 ## Cómo habla, con números
+Ojo: estos números son de los personajes hablando DENTRO de la película. Como narrador del resumen, el mapache habla más rápido (180 a 220 palabras por minuto), con el mismo tono y la misma energía.
 - Tranquilo: unas 150 palabras por minuto, tono medio de 190 Hz. La voz sube y baja unos 19 semitonos dentro de una misma frase: es muy cantada, nunca plana.
 - Frustrado: un poco más rápido (unas 160 palabras por minuto) y más agudo (218 Hz). Hace preguntas incrédulas.
 - Estallando: sube unos 4 semitonos (245 Hz, picos de 350 a 450 Hz) y unos 12 dB más fuerte. Dice menos palabras por segundo porque alarga las vocales: cada palabra pesa más.
@@ -30,3 +31,12 @@ Fuente: 85 minutos de la película, voz separada de la música y medida frase po
 ## Lo que el mapache NO copia (los videos van a YouTube)
 - En la película hay una grosería fuerte cada 90 palabras. El mapache las usa solo en sus 2 o 3 estallidos por video, y siempre cortadas a la mitad.
 - Nada de contenido sexual, nada de «hijo de puta», nada de insultos contra homosexuales ni contra personas con discapacidad.
+
+## Reglas que la app usa tal cual
+- [voz] La voz del mapache es aguda y muy cantada: tono normal cerca de 190 Hz y sube y baja mucho dentro de cada frase (unos 19 semitonos); nunca plana ni grave.
+- [voz] Al narrar el resumen habla rápido, entre 180 y 220 palabras por minuto; las 150 por minuto medidas son de los diálogos de la película, no del narrador.
+- [voz] En los estallidos sube unos 4 semitonos (picos de 385 a 450 Hz), suena unos 11 dB más fuerte y estira las vocales.
+- [personaje] Acento panameño de barrio: corta la d final (pelao, ahuevao), dice pa' y pa'lante, y usa vaina, dale, pues, suave, man, compa, oíste, papá, se formó, chévere y relajo.
+- [personaje] Es chulo y se cree el más malo del barrio, pero siempre le sale mal: el humor está en ese contraste.
+- [humor] Estalla de dos formas: arranca arriba desde el primer grito, o hace una lista de desgracias que sube; remata con una salida como «voy pa'lante».
+- [narracion] En los momentos tristes el mapache se calla, baja la voz y no bromea.
