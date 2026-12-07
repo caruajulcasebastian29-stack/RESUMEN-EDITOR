@@ -193,8 +193,22 @@ def _prohibidos() -> list[str]:
     return [_plano(x) for x in salida]
 
 
+def _palabras(t: str) -> set[str]:
+    return {w for w in re.findall(r"\w+", t) if len(w) > 3}
+
+
+def _repite(a: str, b: str) -> bool:
+    """Dos reglas dicen lo mismo: casi las mismas letras, o la mayoría de las palabras de la más corta
+    están en la otra (la IA copia una regla cambiando un poco la redacción)."""
+    if difflib.SequenceMatcher(None, a, b).ratio() >= 0.8:
+        return True
+    pa, pb = _palabras(a), _palabras(b)
+    corta = min(len(pa), len(pb))
+    return corta >= 4 and len(pa & pb) / corta >= 0.6
+
+
 def _limpias(otras: list[dict], fijas: list[dict], prohibido: list[str]) -> list[dict]:
-    """Quita lo prohibido y lo que repite (casi igual) a una regla que manda o a otra ya puesta."""
+    """Quita lo prohibido y lo que repite a una regla que manda o a otra ya puesta."""
     vistas = [_plano(r["regla"]) for r in fijas]
     salida = []
     for r in otras:
@@ -202,7 +216,7 @@ def _limpias(otras: list[dict], fijas: list[dict], prohibido: list[str]) -> list
         plano = _plano(r["regla"])
         if any(p in texto for p in prohibido):
             continue
-        if any(difflib.SequenceMatcher(None, plano, v).ratio() >= 0.8 for v in vistas):
+        if any(_repite(plano, v) for v in vistas):
             continue
         vistas.append(plano)
         salida.append(r)
