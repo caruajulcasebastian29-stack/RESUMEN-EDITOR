@@ -15,9 +15,12 @@ Se repite solo cuando cambia el conocimiento. Lo leído queda guardado; si se ci
 """
 from __future__ import annotations
 
+import difflib
 import hashlib
 import json
 import random
+import re
+import unicodedata
 from enum import Enum
 
 from pydantic import BaseModel, Field
@@ -88,6 +91,17 @@ números cuando los haya. Cada regla con su mejor ejemplo.
 
 {reglas}"""
 
+PEDIDO_JUNTAR_CON_NORMAS = """Estas son reglas del tema «{tema}» sacadas de distintos videos. Hay REGLAS QUE MANDAN
+(correcciones revisadas): se quedan tal cual, aunque las otras tengan más fuentes. De las otras, quita TODA regla
+que contradiga a una que manda o que diga lo mismo que ella; junta las que dicen lo mismo y deja como máximo
+{cupo} reglas generales, claras y con números cuando los haya. Cada regla con su mejor ejemplo.
+
+REGLAS QUE MANDAN (no las repitas en tu respuesta):
+{normas}
+
+OTRAS REGLAS:
+{reglas}"""
+
 PEDIDO_PREGUNTA = """De este fragmento de un análisis, saca UNA pregunta concreta que un editor del canal debería
 saber responder, con su respuesta correcta y corta.
 
@@ -130,6 +144,71 @@ def estado() -> dict:
     return e
 
 
+MARCA_MANDA = "prioridad: manda"
+
+
+def normas() -> set[str]:
+    """Notas que mandan sobre las demás: las que empiezan con la línea «Prioridad: manda».
+    Son correcciones revisadas a mano; al juntar reglas no pueden perder por tener menos fuentes."""
+    salida = set()
+    for r in sorted((conocimiento.CARPETA / "notas").glob("*.md")):
+        cabeza = [x.strip().lower() for x in r.read_text(encoding="utf-8").splitlines() if x.strip()][:3]
+        if any(x.lstrip("#> *").startswith(MARCA_MANDA) for x in cabeza):
+            salida.add(r.stem)
+    return salida
+
+
+LINEA_ESCRITA = re.compile(r"^\s*[-*]\s*\[([a-z_]+)\]\s*(.+?)\s*$")
+
+
+def escritas(texto: str) -> tuple[list[dict], list[str]]:
+    """Reglas que una nota que manda trae ya escritas, una por línea: «- [voz] La voz es aguda».
+    Se usan tal cual, sin que la IA las resuma (al resumir, la IA las cambiaba). Las líneas
+    «- [prohibido] texto» dicen qué no puede quedar en ninguna regla."""
+    temas = {t.value for t in Tema}
+    reglas, prohibido = [], []
+    for linea in texto.splitlines():
+        m = LINEA_ESCRITA.match(linea)
+        if not m:
+            continue
+        tema, frase = m.group(1), m.group(2)
+        if tema == "prohibido":
+            prohibido.append(frase.strip("«»\"' ."))
+        elif tema in temas:
+            reglas.append({"tema": tema, "regla": frase, "ejemplo": "", "cuando": "siempre"})
+    return reglas, [x for x in prohibido if x]
+
+
+def _plano(t: str) -> str:
+    t = unicodedata.normalize("NFKD", t.casefold())
+    t = "".join(c for c in t if not unicodedata.combining(c))
+    return re.sub(r"\s+", " ", re.sub(r"^\s*\d+[.)]\s*", "", t)).strip()
+
+
+def _prohibidos() -> list[str]:
+    salida = []
+    for r in sorted((conocimiento.CARPETA / "notas").glob("*.md")):
+        if r.stem in normas():
+            salida += escritas(r.read_text(encoding="utf-8"))[1]
+    return [_plano(x) for x in salida]
+
+
+def _limpias(otras: list[dict], fijas: list[dict], prohibido: list[str]) -> list[dict]:
+    """Quita lo prohibido y lo que repite (casi igual) a una regla que manda o a otra ya puesta."""
+    vistas = [_plano(r["regla"]) for r in fijas]
+    salida = []
+    for r in otras:
+        texto = _plano(f"{r['regla']} {r.get('ejemplo', '')}")
+        plano = _plano(r["regla"])
+        if any(p in texto for p in prohibido):
+            continue
+        if any(difflib.SequenceMatcher(None, plano, v).ratio() >= 0.8 for v in vistas):
+            continue
+        vistas.append(plano)
+        salida.append(r)
+    return salida
+
+
 def _fuentes() -> list[tuple[str, str]]:
     """Todo lo que debe estudiar: notas de fábrica, el perfil del personaje y los videos que le enseñó."""
     salida = [(r.stem, r.read_text(encoding="utf-8")) for r in sorted((conocimiento.CARPETA / "notas").glob("*.md"))]
@@ -170,10 +249,15 @@ def _trozos(texto: str, tam: int = 5500) -> list[str]:
 def _leer_y_sacar_reglas(aviso) -> list[dict]:
     hecho = _estado().get("leidas", {})
     fuentes = _fuentes()
+    mandan = normas()
     vigentes = {}
     for k, (nombre, texto) in enumerate(fuentes):
         clave = nombre + ":" + hashlib.sha1(texto.encode()).hexdigest()[:8]
-        if clave not in hecho:
+        ya_escritas = escritas(texto)[0] if nombre in mandan else []
+        if ya_escritas:  # la nota que manda trae sus reglas escritas: se usan tal cual
+            hecho[clave] = [{**r, "fuente": nombre} for r in ya_escritas]
+            _estado(leidas=hecho)
+        elif clave not in hecho:
             de_esta = []
             for trozo in _trozos(texto):
                 try:
@@ -193,8 +277,20 @@ def _juntar(crudas: list[dict], aviso) -> dict:
     por_tema: dict[str, list[dict]] = {}
     for r in crudas:
         por_tema.setdefault(r["tema"], []).append(r)
+    mandan = normas()
+    prohibido = _prohibidos()
     final = {}
     for k, (tema, rs) in enumerate(sorted(por_tema.items())):
+        fijas = [{**r, "manda": True} for r in rs if r.get("fuente") in mandan]
+        if fijas:
+            otras = _limpias([r for r in rs if r.get("fuente") not in mandan], fijas, prohibido)
+            cupo = max(0, 10 - len(fijas))
+            final[tema] = fijas + _limpias(_filtrar_con_normas(tema, fijas, otras, cupo), fijas, prohibido)[:cupo]
+            aviso(f"Ordenando lo aprendido ({tema})", 50 + 15 * (k + 1) / len(por_tema))
+            continue
+        rs = _limpias(rs, [], prohibido)
+        if not rs:
+            continue
         if len(rs) <= 4:
             final[tema] = rs
         else:
@@ -208,8 +304,24 @@ def _juntar(crudas: list[dict], aviso) -> dict:
                                for x in j.reglas]
             except ia.ErrorIA:  # si no pudo resumirlas, se quedan las reglas sin juntar
                 final[tema] = rs
+            final[tema] = _limpias(final[tema], [], prohibido)
         aviso(f"Ordenando lo aprendido ({tema})", 50 + 15 * (k + 1) / len(por_tema))
     return final
+
+
+def _filtrar_con_normas(tema: str, fijas: list[dict], otras: list[dict], cupo: int) -> list[dict]:
+    """Las reglas de las demás fuentes que no contradicen a las que mandan (como máximo «cupo»)."""
+    if not otras or not cupo:
+        return []
+    fuentes = sorted({r["fuente"] for r in otras})
+    lista = "\n".join(f"- [{r['fuente']}] {r['regla']} (ej.: {r['ejemplo']}; cuándo: {r['cuando']})" for r in otras)
+    try:
+        j = ia.estructurado(PEDIDO_JUNTAR_CON_NORMAS.format(
+            tema=tema, cupo=cupo, normas="\n".join(f"- {r['regla']}" for r in fijas), reglas=lista[:9000]),
+            Reglas, papel="rapido", sistema=SISTEMA_ESTUDIO, contexto=8192)
+    except ia.ErrorIA:  # si no pudo filtrarlas, quedan solo las que mandan: mejor pocas que contradictorias
+        return []
+    return [{**json.loads(x.model_dump_json()), "fuente": f"{len(fuentes)} fuentes"} for x in j.reglas][:cupo]
 
 
 def _texto_reglas(por_tema: dict) -> str:

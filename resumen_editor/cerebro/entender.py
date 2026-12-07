@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 from pydantic import BaseModel, Field
 
-from . import audio, ia, imagen, palabras, tomas
+from . import audio, ficha, ia, imagen, palabras, tomas
 from .imagen import _huella
 from .narracion import _lineas
 
@@ -186,7 +186,14 @@ def entender(video: Path, carpeta: Path, manual: dict, aviso=None) -> dict:
     vistas = imagen.analizar(video, carpeta, ts["tomas"], aviso=lambda mm, p: paso(mm, 40 + 0.3 * p))
     paso("Entendiendo la historia", 70)
     m = mapa(carpeta, pal, ts["tomas"], vistas, dur, aviso=lambda mm, p: paso(mm, 70 + 0.25 * p))
+    paso("Armando la ficha de la película", 94)
+    f = ficha.leer(carpeta)
+    if f is None:  # una ficha ya corregida no se pisa al reanudar
+        f = ficha.construir(m, pal, ts["tomas"], dur)
+        ficha.guardar(carpeta, f)
     paso("Buscando fallas", 96)
     diag = diagnosticar(carpeta, ts, vistas, m, manual)
+    diag["ficha"] = ficha.revisar(f)
+    (carpeta / "diagnostico.json").write_text(json.dumps(diag, ensure_ascii=False, indent=1), encoding="utf-8")
     return {"duracion": dur, "tomas": ts, "audio": au, "palabras": pal, "vistas": vistas, "mapa": m,
-            "diagnostico": diag}
+            "diagnostico": diag, "ficha": f}

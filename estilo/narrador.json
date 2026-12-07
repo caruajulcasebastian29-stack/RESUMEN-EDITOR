@@ -3,13 +3,13 @@
     "especie": "mapache",
     "nombre": null,
     "descripcion": "Mapache gris, gordito y desaliñado, cejas negras gruesas, ojos amarillos medio cerrados con ojeras, sonrisa torcida, polo blanco sin mangas gastado con manchas de grasa de taller, fósforo en la boca.",
-    "acento": "mezcla panameño-peruano de barrio",
-    "voz": "ronca, arrastrada, grave, con confianza; interesante para el oyente"
+    "acento": "panameño de barrio, como el doblaje en broma de Bad Cat: corta la d final (pelao, ahuevao), dice pa' y pa'lante, mete palabras en inglés (sorry, nice) y usa vaina, dale, pues, suave, guaro, man, compa, oíste, se formó, verguero, yal, chévere, relajo, quemado; llama «papá» o «compa» a los demás; nada de jerga peruana como pata o causa",
+    "voz": "aguda, con confianza y muy cantada (no ronca): sube y baja mucho dentro de cada frase (nunca plana); al estallar sube unos 4 semitonos y alarga las vocales"
   },
   "registros": {
     "narrando": {
       "uso": "por defecto, casi todo el video",
-      "tono": "tranquilo, en confianza, como contándole la película a un pata en la esquina",
+      "tono": "tranquilo, en confianza, como contándole la película a un compa en la esquina",
       "emocion_voz": "relajado, sarcástico suave"
     },
     "rata": {
@@ -34,7 +34,7 @@
     },
     "frustrado": {
       "uso": "cuando un personaje hace algo tonto, lento o evidente; es el puente entre la calma y el modo rata",
-      "tono": "incrédulo, suspira, se repite («no, no, no…»), hace preguntas al aire («¿en serio, causa?»), acelera al final",
+      "tono": "incrédulo, suspira, se repite («no, no, no…»), hace preguntas al aire («¿en serio, papá?»), acelera al final",
       "emocion_voz": "cansado que se va calentando",
       "por_minuto_max": 1.5
     }

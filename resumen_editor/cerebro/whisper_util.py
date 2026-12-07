@@ -37,7 +37,12 @@ def quitar_bucle(txt, n_min=3):
     return " ".join(w[:corte]) + " […]" if corte else txt
 
 
+MIN_TRAMO_S = 0.3  # trozos más cortos tumban a Whisper (sherpa-onnx se cae sin aviso): se dejan sin texto
+
+
 def decodificar(rec, a, sr, s, e):
+    if e - s < MIN_TRAMO_S or int(e * sr) - int(s * sr) < int(MIN_TRAMO_S * sr):
+        return ""
     st = rec.create_stream()
     # Por defecto Whisper corta en 6 piezas de texto por segundo; un narrador
     # de más de 200 palabras por minuto lo supera y la frase queda incompleta.

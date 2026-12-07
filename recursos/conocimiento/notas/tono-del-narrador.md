@@ -16,7 +16,8 @@ El clip es solo referencia de tono: no se usa su audio ni su imagen en nuestros 
 - **Diseño propio:** inspirado en la actitud de Shero (*Bad Cat*), pero con otro color, otra cabeza y otras orejas,
   para que no sea una copia. El diseño se define más adelante.
 - **Nombre:** pendiente. No usar «Shero» (es el nombre del gato de *Bad Cat* fuera de Turquía).
-- **Acento:** la mezcla del clip, entre panameño y peruano de barrio. Voz algo ronca y arrastrada.
+- **Acento:** panameño completo de barrio, como el doblaje panameño de *Bad Cat* (Jhon lo confirmó). Voz aguda y
+  muy cantada, que sube y baja mucho en cada frase; no es grave (ver la nota claude-01, medida en la película).
 - **Groserías:** sí, pero **cortadas** («¡puta ma—!», «estoy hasta la pin—») con un sonido encima. Así el público
   entiende la palabra y el video sigue siendo apto para anuncios. Ni en el título ni en la miniatura.
 
