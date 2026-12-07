@@ -102,10 +102,18 @@ REGLAS QUE MANDAN (no las repitas en tu respuesta):
 OTRAS REGLAS:
 {reglas}"""
 
-PEDIDO_PREGUNTA = """De este fragmento de un análisis, saca UNA pregunta concreta que un editor del canal debería
-saber responder, con su respuesta correcta y corta.
+PEDIDO_PREGUNTA = """De este fragmento de un análisis, saca UNA pregunta sobre CÓMO HACER nuestros resúmenes
+(gancho, narración, voz, humor, cortes, música, textos, efectos, cierre) que un editor del canal debería saber
+responder, con su respuesta correcta y corta, tal como la dice el texto. No preguntes datos sueltos que solo
+describen ese análisis (cuántos fotogramas se revisaron, cuánto dura un plano de ese video, qué sale en un
+fragmento): esos no sirven para editar.
 
 {texto}"""
+
+PEDIDO_PREGUNTA_REGLA = """Esta es una regla del canal. Escribe UNA pregunta corta cuya respuesta sea exactamente
+esta regla, para comprobar que un editor la sabe. En «respuesta» copia la regla tal cual.
+
+Regla ({tema}): {regla}"""
 
 PEDIDO_JUEZ = """Pregunta: {pregunta}
 Respuesta correcta: {correcta}
@@ -357,10 +365,12 @@ def _responder(pregunta: str, por_tema: dict) -> str:
 
 def _examen(por_tema: dict, aviso, preguntas: list[dict] | None = None, base: float = 65, ancho: float = 25) -> dict:
     if preguntas is None:
-        trozos = [t for t in conocimiento.trozos_notas() if len(t.get("texto", "")) > 80]
+        preguntas = _preguntas_de_normas()
+        mandan = normas()  # de las notas que mandan se pregunta por sus reglas escritas, no por cualquier trozo
+        trozos = [t for t in conocimiento.trozos_notas()
+                  if len(t.get("texto", "")) > 80 and t.get("archivo") not in mandan]
         random.Random(7).shuffle(trozos)
-        preguntas = []
-        for t in trozos[:PREGUNTAS]:
+        for t in trozos[:max(0, PREGUNTAS - len(preguntas))]:
             texto = f"({t.get('archivo', '')} · {t.get('seccion', '')}) {t['texto']}"
             try:
                 q = ia.estructurado(PEDIDO_PREGUNTA.format(texto=texto), Pregunta, papel="rapido",
@@ -380,6 +390,26 @@ def _examen(por_tema: dict, aviso, preguntas: list[dict] | None = None, base: fl
         aviso(f"Examen: pregunta {k + 1} de {len(preguntas)}", base + ancho * (k + 1) / len(preguntas))
     nota = sum(p["correcta"] for p in preguntas) / max(1, len(preguntas))
     return {"nota": round(nota, 2), "aprobado": nota >= APRUEBA, "preguntas": preguntas}
+
+
+def _preguntas_de_normas(maximo: int = 8) -> list[dict]:
+    """Preguntas sobre las reglas escritas de las notas que mandan. La respuesta correcta es la regla misma,
+    así el examen no puede inventar una respuesta equivocada (pasaba: «las reacciones avanzan la historia»)."""
+    reglas = []
+    for r in sorted((conocimiento.CARPETA / "notas").glob("*.md")):
+        if r.stem in normas():
+            reglas += [{**x, "fuente": r.stem} for x in escritas(r.read_text(encoding="utf-8"))[0]]
+    random.Random(11).shuffle(reglas)
+    salida = []
+    for x in reglas[:maximo]:
+        try:
+            q = ia.estructurado(PEDIDO_PREGUNTA_REGLA.format(tema=x["tema"], regla=x["regla"]), Pregunta,
+                                papel="rapido", sistema=SISTEMA_ESTUDIO, maximo=300, espera=600)
+        except ia.ErrorIA:
+            continue
+        salida.append({"pregunta": q.pregunta, "respuesta": x["regla"], "fuente": x["fuente"],
+                       "texto": f"({x['fuente']} · regla que manda) {x['regla']}"})
+    return salida
 
 
 def sistema_experto(por_tema: dict | None = None) -> str:
@@ -411,9 +441,9 @@ def estudiar(aviso=None, forzar: bool = False) -> dict:
         ex = _examen(por_tema, av)
         falladas = [p for p in ex["preguntas"] if not p["correcta"]]
         if falladas:  # lo que falló se vuelve a estudiar y se pregunta otra vez
-            por_tema["refuerzo"] = [{"tema": "refuerzo", "regla": f"{p['pregunta']} → {p['respuesta']}",
-                                     "ejemplo": p["texto"][:300], "cuando": "dato que había fallado",
-                                     "fuente": p["fuente"]} for p in falladas]
+            por_tema["refuerzo"] = _limpias([{"tema": "refuerzo", "regla": f"{p['pregunta']} → {p['respuesta']}",
+                                              "ejemplo": p["texto"][:300], "cuando": "dato que había fallado",
+                                              "fuente": p["fuente"]} for p in falladas], [], _prohibidos())
             REGLAS.write_text(json.dumps({"por_tema": por_tema}, ensure_ascii=False, indent=1), encoding="utf-8")
             _guardar_en_memoria(por_tema)
             repaso = _examen(por_tema, av, [dict(p) for p in falladas], base=90, ancho=5)
