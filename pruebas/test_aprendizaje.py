@@ -38,6 +38,18 @@ class Imagen(unittest.TestCase):
         self.assertEqual([v["tipo"] for v in c].count("personaje_del_canal"), 2)
         self.assertFalse(any(v.get("corregido") for v in c))
 
+    def test_la_ultima_toma_sin_imagen_no_tumba_el_estudio(self):
+        # como en el 6.6: la última toma dura 0,07 s y su mitad cae después del último fotograma
+        import subprocess
+        d = Path(tempfile.mkdtemp(prefix="apr-foto-"))
+        video = d / "v.mp4"
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=blue:s=320x240:d=2:r=25",
+                        "-f", "lavfi", "-i", "anullsrc=d=2.2", "-shortest", "-c:v", "libx264", str(video)], check=True)
+        foto = imagen._fotograma(video, 2.15, d / "f.jpg")
+        self.assertTrue(foto.exists())
+        with self.assertRaises(imagen.SinFotograma):
+            imagen._fotograma(video, 99.0, d / "g.jpg")
+
 
 class Comprension(unittest.TestCase):
     def test_usa_el_modelo_rapido_y_no_ve_al_mapache(self):

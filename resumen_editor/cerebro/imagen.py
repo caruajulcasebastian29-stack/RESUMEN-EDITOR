@@ -28,6 +28,7 @@ from . import ia
 ANCHO = 448          # ancho del fotograma que se le pasa al modelo
 TOMA_LARGA_S = 4.0   # desde aquí se miran dos fotogramas
 PARECIDO = 6         # distancia de huella (0-64) por debajo de la cual dos tomas son «la misma»
+TOMA_MINIMA_S = 0.2  # tomas más cortas (destellos, pasos a negro) reusan lo que se vio en la anterior
 
 
 class Tipo(str, Enum):
@@ -85,11 +86,23 @@ fondo es la película, el tipo es «pelicula» y el logo va en "superpuesto" com
 «personaje_del_canal» cuando un dibujo o personaje animado ocupa la imagen o habla a cámara."""
 
 
+class SinFotograma(Exception):
+    """ffmpeg no pudo sacar ninguna imagen de ese momento del video."""
+
+
 def _fotograma(video: Path, t: float, destino: Path) -> Path:
-    if not destino.exists():
-        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-ss", f"{t:.3f}", "-i", str(video), "-frames:v", "1",
-                        "-vf", f"scale={ANCHO}:-2", "-q:v", "3", str(destino)], check=True)
-    return destino
+    """Saca el fotograma del segundo t. Si ahí no hay imagen (pasa con la última toma, cuando dura menos que un
+    fotograma y cae después del último cuadro: en el video 6.6 la toma 268 iba de 700,10 a 700,17 s y ffmpeg
+    falló tres veces, lo que tiró el estudio entero), prueba un poco antes."""
+    if destino.exists():
+        return destino
+    for atras in (0.0, 0.3, 1.0):
+        r = subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-ss", f"{max(0.0, t - atras):.3f}", "-i", str(video),
+                            "-frames:v", "1", "-vf", f"scale={ANCHO}:-2", "-q:v", "3", str(destino)],
+                           capture_output=True)
+        if r.returncode == 0 and destino.exists():
+            return destino
+    raise SinFotograma(f"sin imagen en el segundo {t:.2f}")
 
 
 def _huella(ruta: Path) -> np.ndarray:
@@ -113,13 +126,22 @@ def analizar(video: Path, carpeta: Path, tomas: list[dict], aviso=None) -> list[
     def describir(t: dict):
         nonlocal anterior
         dur = t["fin"] - t["inicio"]
-        medio = _fotograma(video, t["inicio"] + dur / 2, fotos / f"toma_{t['n']:04d}.jpg")
+        if dur < TOMA_MINIMA_S and anterior is not None:
+            # un destello o un paso a negro de un par de fotogramas: no vale una pregunta al modelo de visión
+            return dict(anterior[1], repetida_de=anterior[2])
+        try:
+            medio = _fotograma(video, t["inicio"] + dur / 2, fotos / f"toma_{t['n']:04d}.jpg")
+        except SinFotograma:  # una toma sin imagen no tumba el estudio del video entero
+            return dict(ia.vacio(Toma), sin_describir=True, reintentada=True)
         huella = _huella(medio)
         if anterior is not None and int((huella != anterior[0]).sum()) <= PARECIDO:
             return dict(anterior[1], repetida_de=anterior[2])
         imagenes = [medio]
         if dur >= TOMA_LARGA_S:
-            imagenes.insert(0, _fotograma(video, t["inicio"] + dur * 0.2, fotos / f"toma_{t['n']:04d}_a.jpg"))
+            try:
+                imagenes.insert(0, _fotograma(video, t["inicio"] + dur * 0.2, fotos / f"toma_{t['n']:04d}_a.jpg"))
+            except SinFotograma:
+                pass
         try:
             r = ia.estructurado(PEDIDO.format(ini=t["inicio"], fin=t["fin"]), Toma, papel="vision",
                                 sistema=SISTEMA, imagenes=imagenes, contexto=6144, espera=300)
