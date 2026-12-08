@@ -46,7 +46,7 @@ PASOS = ["entender", "limpieza", "guion", "voz", "montaje", "revision", "lotes"]
 
 
 def ajustes() -> dict:
-    base = {"motor_voz": "generica", "acento": "peru", "clave_gemini": "", "voz_base": "Algenib",
+    base = {"motor_voz": "kokoro", "acento": "peru", "clave_gemini": "", "voz_base": "Algenib",
             "tamano": [1920, 1080], "mostrar_mapache": False}
     if AJUSTES.exists():
         base.update(json.loads(AJUSTES.read_text(encoding="utf-8")))
@@ -162,6 +162,8 @@ class Proyecto:
         a = ajustes()
         if a["motor_voz"] == "gemini" and a["clave_gemini"]:
             return voz.VozGemini(a["clave_gemini"], a["voz_base"])
+        if a["motor_voz"] == "kokoro":
+            return voz.VozKokoro(Path(os.environ["RESUMEN_EDITOR_MODELOS"]) / "kokoro-v1.0")
         if a["motor_voz"] == "prueba":
             return voz.VozPrueba(Path(os.environ["RESUMEN_EDITOR_MODELOS"]) / "vits-coqui-es-css10")
         return voz.VozGenerica(a["acento"])
