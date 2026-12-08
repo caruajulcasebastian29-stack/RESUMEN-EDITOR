@@ -38,9 +38,14 @@ class Global(BaseModel):
     para_copiar: list[str] = Field(description="técnicas concretas que conviene usar en nuestros resúmenes")
 
 
-SISTEMA = ("Eres el editor principal de un canal de resúmenes de películas. Miras videos de referencia con "
-           "todos los datos medidos y explicas, en español sencillo, qué pasa y cómo está hecho. No inventas lo "
-           "que no está en los datos.")
+SISTEMA = ("Eres el editor principal de un canal de resúmenes de películas. Miras videos de referencia de OTROS "
+           "canales con todos los datos medidos y explicas, en español sencillo, qué pasa y cómo está hecho. No "
+           "inventas lo que no está en los datos. Nuestro narrador (un mapache) no aparece en estos videos: no lo "
+           "nombres. El logo del canal en una esquina es solo su marca de agua.")
+# Se usa el modelo rápido, no el experto: el experto lleva todas las reglas del canal en sus instrucciones y
+# las relee en cada tramo (68 minutos por video en la PC de Jhon) y además «veía» al mapache en videos ajenos.
+# Para describir lo que se midió no hacen falta esas reglas; la comparación final las recibe aparte.
+PAPEL = "rapido"
 
 PEDIDO_TRAMO = """Tramo {a:.0f}–{b:.0f} s de un resumen de película. Lo que midieron las herramientas:
 
@@ -114,7 +119,7 @@ def analizar(carpeta: Path, archivo: str, dur: float, tomas: list[dict], vistas:
             r = ia.estructurado(PEDIDO_TRAMO.format(a=a, b=b, tomas="\n".join(lineas_tomas) or "-",
                                                     voz="\n".join(lineas_voz) or "- (sin voz)", textos=textos,
                                                     sonidos=sons, musica=mus, antes=antes),
-                                Tramo, papel="experto", sistema=SISTEMA, contexto=8192)
+                                Tramo, papel=PAPEL, sistema=SISTEMA, contexto=8192)
             hecho["tramos"].append({"desde": a, "hasta": b, **json.loads(r.model_dump_json())})
         except ia.ErrorIA:  # un tramo que el modelo no pudo describir no tumba todo el estudio
             hecho["tramos"].append({"desde": a, "hasta": b, **ia.vacio(Tramo), "sin_respuesta": True})
@@ -129,7 +134,7 @@ def analizar(carpeta: Path, archivo: str, dur: float, tomas: list[dict], vistas:
     try:
         g = ia.estructurado(PEDIDO_GLOBAL.format(archivo=archivo, dur=dur, tramos=resumen_tramos, medidas=medidas,
                                                  reglas=reglas[:5000] or "(todavía no tiene reglas)"),
-                            Global, papel="experto", sistema=SISTEMA, contexto=12288)
+                            Global, papel=PAPEL, sistema=SISTEMA, contexto=12288)
         hecho["global"] = json.loads(g.model_dump_json())
     except ia.ErrorIA:  # lo de cada tramo ya está guardado; el resumen general queda en blanco
         hecho["global"] = dict(ia.vacio(Global), sin_respuesta=True)
