@@ -15,6 +15,7 @@ De cada toma queda:
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from enum import Enum
 from pathlib import Path
@@ -78,7 +79,10 @@ Clasifica la toma:
 - otro
 
 Si sobre la imagen de la película hay algo pegado (mascota del canal en una esquina, sticker, logo, flecha),
-anótalo en "superpuesto" con su lugar."""
+anótalo en "superpuesto" con su lugar.
+Un logo o una marca de agua con el nombre del canal pegado en una esquina NO es «personaje_del_canal»: si el
+fondo es la película, el tipo es «pelicula» y el logo va en "superpuesto" como «logo». Solo es
+«personaje_del_canal» cuando un dibujo o personaje animado ocupa la imagen o habla a cámara."""
 
 
 def _fotograma(video: Path, t: float, destino: Path) -> Path:
@@ -101,7 +105,7 @@ def analizar(video: Path, carpeta: Path, tomas: list[dict], aviso=None) -> list[
     # tomas que antes quedaron en blanco (el modelo no respondió): se vuelven a mirar una vez
     en_blanco = [k for k, h in enumerate(hechas) if h.get("sin_describir") and not h.get("reintentada")]
     if len(hechas) >= len(tomas) and not en_blanco:
-        return hechas
+        return corregir(hechas)
     fotos = carpeta / "fotogramas"
     fotos.mkdir(exist_ok=True)
     anterior = None
@@ -138,7 +142,51 @@ def analizar(video: Path, carpeta: Path, tomas: list[dict], aviso=None) -> list[
         if aviso:  # revisa la pausa en cada toma
             aviso("Mirando cada toma", 100 * (i + 1) / len(tomas))
     ia.liberar("vision")
-    return hechas
+    return corregir(hechas)
+
+
+MARCA_MINIMA = 0.15      # lo que aparece pegado en 15 de cada 100 tomas o más es una marca de agua, no una mascota
+DIBUJO = ("animad", "dibujo", "caricatura", "muñeco", "ilustraci")
+# frases que el modelo copia del pedido sin haberlas visto: no prueban que haya un dibujo en la imagen
+COPIADO = re.compile(r"(la |una )?mascota (o avatar )?del canal|avatar del canal|dibujo o personaje animado( que no es "
+                     r"de la pel[ií]cula)?|posiblemente[^.,;]*", re.IGNORECASE)
+
+
+def corregir(vistas: list[dict]) -> list[dict]:
+    """Arregla el error típico del modelo de visión: confundir la marca de agua del canal (su logo en una
+    esquina, presente en casi todas las tomas) con el personaje del canal. En el video 8.8 marcó 286 de 388
+    tomas como «personaje_del_canal» por el logo «El Pana Resumen» (que lleva un gatito): eran escenas de la
+    película.
+    - Lo que aparece pegado en muchas tomas (o se llama logo o marca) es una marca de agua, no una mascota.
+    - Si más de 4 de cada 10 tomas salen como personaje del canal, es imposible: solo se quedan así las que
+      describen de verdad un dibujo o personaje animado (sin contar las frases copiadas del pedido); las demás
+      pasan a «pelicula», y las «mascotas» pegadas pasan a marca de agua."""
+    if not vistas:
+        return vistas
+    cuenta: dict[str, int] = {}
+    for v in vistas:
+        for q in {s["que"].strip().lower() for s in v.get("superpuesto", [])}:
+            cuenta[q] = cuenta.get(q, 0) + 1
+    marcas = {q for q, c in cuenta.items() if c >= MARCA_MINIMA * len(vistas)}
+    demasiados = sum(v.get("tipo") == "personaje_del_canal" for v in vistas) > 0.4 * len(vistas)
+    salida = []
+    for v in vistas:
+        v = dict(v)
+        sup = []
+        for s in v.get("superpuesto", []):
+            q = s["que"].strip().lower()
+            es_marca = (q in marcas or "logo" in q or "marca" in q
+                        or (demasiados and any(p in q for p in ("mascota", "personaje", "avatar"))))
+            if es_marca and not q.startswith("marca de agua"):
+                s = dict(s, que=f"marca de agua: {s['que']}")
+            sup.append(s)
+        v["superpuesto"] = sup
+        limpia = COPIADO.sub(" ", v.get("descripcion", "")).lower()
+        en_esquina = "esquina" in limpia  # un dibujo chico en una esquina es el logo, no un plano del personaje
+        if v.get("tipo") == "personaje_del_canal" and demasiados and (en_esquina or not any(p in limpia for p in DIBUJO)):
+            v["tipo"], v["corregido"] = "pelicula", "era la marca de agua del canal"
+        salida.append(v)
+    return salida
 
 
 def resumen(vistas: list[dict], tomas: list[dict]) -> dict:
@@ -152,7 +200,8 @@ def resumen(vistas: list[dict], tomas: list[dict]) -> dict:
     lugares: dict[str, int] = {}
     for _, s in superpuestos:
         lugares[s["lugar"]] = lugares.get(s["lugar"], 0) + 1
-    apariciones = [n for n, s in superpuestos if "personaje" in s["que"].lower() or "mascota" in s["que"].lower()]
+    apariciones = [n for n, s in superpuestos if ("personaje" in s["que"].lower() or "mascota" in s["que"].lower())
+                   and not s["que"].startswith("marca de agua")]
     # planos completos del personaje del canal: tramos seguidos de tomas de ese tipo
     tipo_n = {v["n"]: v["tipo"] for v in vistas}
     insertos, actual = [], None
