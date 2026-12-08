@@ -1,6 +1,8 @@
 """Voz del mapache: genera un audio por frase con la emoción que pide el guion.
 
 Motores:
+- "kokoro": voz provisional elegida por Jhon (Kokoro «em_santa», licencia Apache 2.0, uso comercial libre,
+  sin internet). Se usa mientras se busca la voz definitiva.
 - "gemini": Gemini TTS (gratis con clave de Google AI Studio). El tono se dirige con una instrucción escrita.
 - "prueba": voz local provisional (Piper/VITS) solo para probar el montaje. No es la voz final.
 La voz definitiva del mapache sigue pendiente de elegir (ver docs/10-diseno-app.md, sección 8).
@@ -182,4 +184,81 @@ class VozPrueba:
         subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", str(tmp), "-af", filtro, "-ac", "1", str(destino)],
                        check=True)
         tmp.unlink()
+        return destino
+
+
+class VozKokoro:
+    """Voz provisional del mapache que eligió Jhon (7-12-2026): Kokoro, voz «em_santa», en español.
+    Funciona sin internet (el modelo se baja una sola vez) y su licencia (Apache 2.0) permite usarla en
+    videos monetizados. Solo cambia velocidad, volumen y pausas por trozo, como VozGenerica: los filtros de
+    tono y timbre la hacían sonar más artificial (prueba del 7-12-2026)."""
+
+    VOZ = "em_santa"
+    BASE = 1.12  # velocidad base: con 1.12 queda cerca de 200 palabras por minuto, como los canales de referencia
+    ARCHIVOS = {
+        "kokoro-v1.0.onnx": "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx",
+        "voices-v1.0.bin": "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin",
+    }
+
+    def __init__(self, carpeta: Path, voz: str = VOZ):
+        self.carpeta, self.voz = Path(carpeta), voz
+        self._kokoro = None
+
+    def _modelo(self):
+        if self._kokoro is None:
+            self.carpeta.mkdir(parents=True, exist_ok=True)
+            for nombre, url in self.ARCHIVOS.items():
+                destino = self.carpeta / nombre
+                if not destino.exists():  # se baja una sola vez (unos 350 MB)
+                    tmp = destino.with_suffix(destino.suffix + ".part")
+                    urllib.request.urlretrieve(url, tmp)
+                    tmp.replace(destino)
+            from kokoro_onnx import Kokoro
+            self._kokoro = Kokoro(str(self.carpeta / "kokoro-v1.0.onnx"), str(self.carpeta / "voices-v1.0.bin"))
+        return self._kokoro
+
+    @staticmethod
+    def ajustes_trozos(f: Frase) -> list[tuple[str, float, float, float]]:
+        """(texto, velocidad, ganancia, pausa después) de cada trozo, con las mismas reglas de VozGenerica."""
+        emocion = "furioso" if f.rata and f.emocion == "tranquilo" else f.emocion
+        v0, _, vol0 = VozGenerica.AJUSTE.get(emocion, VozGenerica.AJUSTE["tranquilo"])
+        v0 += VozGenerica.VELOCIDAD.get(getattr(f, "velocidad", "normal"), 0)
+        trozos = VozGenerica.clausulas(f.hablado)
+        salida = []
+        estalla = emocion in ("furioso", "groseria")
+        for k, (texto, signo) in enumerate(trozos):
+            v, vol = v0, vol0
+            if estalla:  # medido en el doblaje panameño: al estallar estira las vocales y va MÁS lento
+                v = -8 + 2 * k  # la lista sube poco a poco, pero sin correr
+                vol += 4 * k
+            elif emocion == "frustrado":
+                v += 4 * k  # se va calentando
+            if signo == "!":
+                vol += 8
+                v += 0 if estalla else 4
+            ultimo = k == len(trozos) - 1
+            if ultimo and len(trozos) > 1 and emocion in ("burla", "tranquilo"):
+                v -= 6
+            pausa = 0.05 if ultimo else VozGenerica.PAUSAS.get(signo, 0.08)
+            if not ultimo and k == len(trozos) - 2 and emocion in ("burla", "tranquilo", "frustrado"):
+                pausa += 0.2
+            velocidad = min(1.6, max(0.75, VozKokoro.BASE * (1 + max(-40, min(40, v)) / 100)))
+            ganancia = max(0.5, 1 + max(-30, min(40, vol)) / 100)
+            salida.append((texto, velocidad, ganancia, pausa))
+        return salida
+
+    def generar(self, f: Frase, destino: Path) -> Path:
+        import numpy as np
+        import soundfile as sf
+        kokoro = self._modelo()
+        partes, sr = [], 24000
+        for texto, velocidad, ganancia, pausa in self.ajustes_trozos(f):
+            audio, sr = kokoro.create(texto, voice=self.voz, speed=velocidad, lang="es")
+            partes += [np.asarray(audio, dtype=np.float32) * ganancia, np.zeros(int(pausa * sr), dtype=np.float32)]
+        audio = np.concatenate(partes) if partes else np.zeros(1, dtype=np.float32)
+        pico = float(np.max(np.abs(audio))) or 1.0
+        if pico > 0.98:  # que los gritos no se saturen
+            audio = audio * (0.98 / pico)
+        destino.parent.mkdir(parents=True, exist_ok=True)
+        sf.write(str(destino), audio, sr)
         return destino
