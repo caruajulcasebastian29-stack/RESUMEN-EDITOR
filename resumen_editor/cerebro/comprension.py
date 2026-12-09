@@ -126,8 +126,11 @@ def analizar(carpeta: Path, archivo: str, dur: float, tomas: list[dict], vistas:
         destino.write_text(json.dumps(hecho, ensure_ascii=False, indent=1), encoding="utf-8")
         if aviso:
             aviso("Describiendo lo que ve", 100 * (k + 1) / (n_tramos + 1))
-    resumen_tramos = "\n".join(f"{t['desde']:.0f}s: {t['que_pasa']} | edición: {t['como_esta_editado']} | "
-                               f"intención: {t['intencion']}" for t in hecho["tramos"])[:12000]
+    # cada tramo recibe su parte del espacio: antes se cortaba todo a 12000 letras y, con tramos de ~3000, el
+    # resumen general solo veía los primeros 2 minutos (en el 5.5 describió «0–120 s» de un video de 12 min)
+    parte = max(200, 11000 // max(1, len(hecho["tramos"])))
+    resumen_tramos = "\n".join((f"{t['desde']:.0f}s: {t['que_pasa']} | edición: {t['como_esta_editado']} | "
+                                 f"intención: {t['intencion']}")[:parte] for t in hecho["tramos"])
     medidas = json.dumps({"tomas": len(tomas), "cortes_por_minuto": round(len(tomas) / max(dur / 60, 1e-6), 1),
                           "sonidos": sonidos.get("resumen"), "encuadre": encuadre.get("resumen"),
                           "textos": texto.get("resumen", {}).get("por_minuto")}, ensure_ascii=False)

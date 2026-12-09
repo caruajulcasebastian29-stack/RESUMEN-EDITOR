@@ -50,6 +50,15 @@ class Imagen(unittest.TestCase):
         with self.assertRaises(imagen.SinFotograma):
             imagen._fotograma(video, 99.0, d / "g.jpg")
 
+    def test_pocas_tomas_mal_marcadas_tambien_se_corrigen(self):
+        # como en el 5.5: 82 de 275 (menos del 40 %) marcadas como personaje del canal describiendo la película
+        vistas = [vista(i) for i in range(7)] + [vista(7, "personaje_del_canal", "un personaje de la película está en una cama"),
+                                                 vista(8, "personaje_del_canal", "un hombre de traje habla por teléfono"),
+                                                 vista(9, "personaje_del_canal", "un dibujo animado de un perro saluda")]
+        c = imagen.corregir(vistas)
+        self.assertEqual([v["tipo"] for v in c].count("personaje_del_canal"), 1)
+        self.assertEqual(c[9]["tipo"], "personaje_del_canal")
+
 
 class Comprension(unittest.TestCase):
     def test_usa_el_modelo_rapido_y_no_ve_al_mapache(self):
@@ -96,6 +105,18 @@ class Propuestas(unittest.TestCase):
         vistas[0]["corregido"] = "era la marca de agua del canal"
         p = reglas_referencia.proponer(self.carpeta, "todo", self.tomas, vistas, self.narracion, 111.0)
         self.assertNotIn("avatar", [x["tipo"] for x in p])
+
+    def test_cierre_con_esto_fue_y_darle_like(self):
+        # como en el 5.5: «Esto fue The Late Bloomer. no olviden darle like, comentar…»
+        ruta = self.carpeta / "palabras.json"
+        datos = json.loads(ruta.read_text(encoding="utf-8"))
+        datos["tramos"][-1]["texto"] = ("Esto fue The Late Bloomer. no olviden darle like, comentar sobre qué otras "
+                                        "películas quieren ver, suscribirse y activar la campanita.")
+        ruta.write_text(json.dumps(datos), encoding="utf-8")
+        p = reglas_referencia.proponer(self.carpeta, "todo", self.tomas, [], self.narracion, 111.0)
+        cierre = next(x for x in p if x["tipo"] == "cierre")
+        self.assertIn("Esto fue", cierre["tecnica"])
+        self.assertIn("campanita", cierre["tecnica"])
 
     def test_el_foco_filtra(self):
         p = reglas_referencia.proponer(self.carpeta, "narracion", self.tomas, [], self.narracion, 111.0)
