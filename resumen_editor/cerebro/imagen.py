@@ -182,7 +182,9 @@ def corregir(vistas: list[dict]) -> list[dict]:
     - Lo que aparece pegado en muchas tomas (o se llama logo o marca) es una marca de agua, no una mascota.
     - Si más de 4 de cada 10 tomas salen como personaje del canal, es imposible: solo se quedan así las que
       describen de verdad un dibujo o personaje animado (sin contar las frases copiadas del pedido); las demás
-      pasan a «pelicula», y las «mascotas» pegadas pasan a marca de agua."""
+      pasan a «pelicula», y las «mascotas» pegadas pasan a marca de agua.
+    - Aunque sean pocas, una toma «personaje_del_canal» cuya descripción no habla de ningún dibujo (sin contar
+      las frases copiadas del pedido) es una escena de la película mal clasificada."""
     if not vistas:
         return vistas
     cuenta: dict[str, int] = {}
@@ -205,8 +207,13 @@ def corregir(vistas: list[dict]) -> list[dict]:
         v["superpuesto"] = sup
         limpia = COPIADO.sub(" ", v.get("descripcion", "")).lower()
         en_esquina = "esquina" in limpia  # un dibujo chico en una esquina es el logo, no un plano del personaje
-        if v.get("tipo") == "personaje_del_canal" and demasiados and (en_esquina or not any(p in limpia for p in DIBUJO)):
+        es_dibujo = any(p in limpia for p in DIBUJO)
+        if v.get("tipo") == "personaje_del_canal" and demasiados and (en_esquina or not es_dibujo):
             v["tipo"], v["corregido"] = "pelicula", "era la marca de agua del canal"
+        elif v.get("tipo") == "personaje_del_canal" and not es_dibujo:
+            # en el 5.5 marcó 82 tomas así describiendo «un personaje de la película está en una cama…»:
+            # si la descripción no habla de ningún dibujo, es una escena de la película
+            v["tipo"], v["corregido"] = "pelicula", "no describe ningún dibujo: era una escena de la película"
         salida.append(v)
     return salida
 

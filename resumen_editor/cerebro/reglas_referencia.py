@@ -25,8 +25,10 @@ SALTO = re.compile(r"\b(al d[ií]a siguiente|m[aá]s tarde|mientras tanto|horas 
                    r"a la ma[ñn]ana siguiente|esa (misma )?noche|tiempo despu[eé]s)\b", re.I)
 REACCION = re.compile(r"(¿en serio|no me digas|ah[ií] voy|¿cu[aá]ntos|qu[eé] (asco|miedo|vaina|loco)|¡[^!]{1,30}!|"
                       r"\byo (tambi[eé]n|que|no)\b|\bme (imagino|pregunto)\b)", re.I)
-CIERRE = re.compile(r"\b(eso fue|com[eé]nta(me|nlo)?|d[eé]jame en los comentarios|qu[eé] pel[ií]cula|"
-                    r"suscr[ií]bete|dale like|segunda parte|secuela|nos vemos)\b", re.I)
+# formas con las que cierran los canales; en el 5.5: «Esto fue The Late Bloomer. no olviden darle like, comentar…»
+CIERRE = re.compile(r"\b(es[ot]o fue|coment(a|ar|en|ame|alo|enlo|arios)|d[eé]jame en los comentarios|qu[eé] pel[ií]cula|"
+                    r"otras pel[ií]culas|suscr[ií](bete|birse|banse|base)|(dale|darle|den) (un )?like|campanita|"
+                    r"segunda parte|secuela|nos vemos)\b", re.I)
 CIERRE_S = 60.0
 
 
@@ -112,10 +114,19 @@ def proponer(carpeta, foco, tomas, vistas, narracion, duracion):
     final = [(t0, f) for t0, f in frases if t0 >= duracion - CIERRE_S and CIERRE.search(f)]
     if final:
         t0, f = final[0]
-        cosas = sorted({m.group(0).lower() for _, x in final for m in CIERRE.finditer(x)})
+        dicho = " ".join(x for _, x in final).lower()
+        pasos = []
+        if re.search(r"es[ot]o fue", dicho):
+            pasos.append("repetir el título («Esto fue …»)")
+        if re.search(r"segunda parte|secuela", dicho):
+            pasos.append("dejar la intriga de la secuela")
+        pedidos = [n for n, r in (("like", r"like"), ("comentar qué película quieren ver", r"coment|otras pel"),
+                                  ("suscribirse", r"suscr"), ("activar la campanita", r"campanita")) if re.search(r, dicho)]
+        if pedidos:
+            pasos.append("pedir " + ", ".join(pedidos))
         agregar("cierre", t0, duracion, " … ".join(f"«{x[:100]}»" for _, x in final[:3]),
-                "Cerrar con " + ", ".join(cosas) + ": nombrar la película otra vez y pedir que comenten qué película "
-                "quieren ver resumida (o dejar la intriga si hay secuela).")
+                "Cerrar en los últimos segundos: " + "; luego ".join(pasos or ["despedirse"]) + ", en una o dos frases "
+                "y sin alargar el final.")
 
     # --- avatar: solo si de verdad se vio varias veces y no es el logo ---
     # si la visión confundió el logo con el personaje en este video, sus «avatares» tampoco son de fiar
