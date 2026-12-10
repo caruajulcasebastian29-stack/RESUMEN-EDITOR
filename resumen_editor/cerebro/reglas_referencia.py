@@ -29,6 +29,10 @@ REACCION = re.compile(r"(¿en serio|no me digas|ah[ií] voy|¿cu[aá]ntos|qu[eé
 CIERRE = re.compile(r"\b(es[ot]o fue|coment(a|ar|en|ame|alo|enlo|arios)|d[eé]jame en los comentarios|qu[eé] pel[ií]cula|"
                     r"otras pel[ií]culas|suscr[ií](bete|birse|banse|base)|(dale|darle|den) (un )?like|campanita|"
                     r"segunda parte|secuela|nos vemos)\b", re.I)
+# final en suspenso, sin pedir nada; en el 6.6: «Lo que Tessa todavía no sabe es que Harding le está ocultando
+# algo… Y ese secreto terminará cambiándolo absolutamente todo.»
+INTRIGA = re.compile(r"\b((todav[ií]a|a[uú]n) no sabe|desconoce|secreto|oculta(ndo)?|cambi[aá]r?(lo|la)? "
+                     r"(absolutamente )?todo|cambi[aá]ndolo (absolutamente )?todo)\b", re.I)
 CIERRE_S = 60.0
 
 
@@ -74,7 +78,12 @@ def proponer(carpeta, foco, tomas, vistas, narracion, duracion):
         primera = del_gancho[0] if del_gancho else gancho.get("frase", "")
         titulo = next((f for f in del_gancho if TITULO.search(f)), "")
         c_gancho, c_resto = _cortes_por_minuto(tomas, 0, historia), _cortes_por_minuto(tomas, historia, duracion)
-        partes = [f"Gancho de {historia:.0f} s: abre con la premisa y el conflicto en una frase"]
+        giro = next((f for f in del_gancho[1:] if PERO.match(f.strip())), "")
+        if titulo or not giro:
+            partes = [f"Gancho de {historia:.0f} s: abre con la premisa y el conflicto en una frase"]
+        else:  # como el 6.6: presenta a la protagonista y luego gira con «Pero las cosas están a punto de cambiar…»
+            partes = [f"Gancho de {historia:.0f} s: presenta al protagonista en pocas frases y gira hacia el conflicto "
+                      f"con un «pero» («{' '.join(giro.split()[:8])}…»)"]
         if titulo:
             partes.append("y anuncia el título antes de contar la película")
         if c_gancho and c_resto and c_gancho > c_resto * 1.15:
@@ -111,15 +120,16 @@ def proponer(carpeta, foco, tomas, vistas, narracion, duracion):
                 {"reacciones_por_minuto": round(len(reacciones) / minutos, 2)})
 
     # --- cierre: lo que dice de verdad en el último minuto ---
-    final = [(t0, f) for t0, f in frases if t0 >= duracion - CIERRE_S and CIERRE.search(f)]
+    final = [(t0, f) for t0, f in frases if t0 >= duracion - CIERRE_S and (CIERRE.search(f) or INTRIGA.search(f))]
     if final:
         t0, f = final[0]
         dicho = " ".join(x for _, x in final).lower()
         pasos = []
         if re.search(r"es[ot]o fue", dicho):
             pasos.append("repetir el título («Esto fue …»)")
-        if re.search(r"segunda parte|secuela", dicho):
-            pasos.append("dejar la intriga de la secuela")
+        if re.search(r"segunda parte|secuela", dicho) or INTRIGA.search(dicho):
+            pasos.append("dejar una intriga abierta (un secreto que el protagonista no sabe y que lo cambiará "
+                         "todo) para que quieran la segunda parte")
         pedidos = [n for n, r in (("like", r"like"), ("comentar qué película quieren ver", r"coment|otras pel"),
                                   ("suscribirse", r"suscr"), ("activar la campanita", r"campanita")) if re.search(r, dicho)]
         if pedidos:

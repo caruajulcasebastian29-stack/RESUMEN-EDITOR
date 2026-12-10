@@ -118,6 +118,16 @@ class Propuestas(unittest.TestCase):
         self.assertIn("Esto fue", cierre["tecnica"])
         self.assertIn("campanita", cierre["tecnica"])
 
+    def test_cierre_en_suspenso(self):
+        # como en el 6.6: termina con un secreto, sin pedir like ni comentarios
+        ruta = self.carpeta / "palabras.json"
+        datos = json.loads(ruta.read_text(encoding="utf-8"))
+        datos["tramos"][-1]["texto"] = ("Lo que Tessa todavía no sabe es que él le oculta algo. Y ese secreto "
+                                        "terminará cambiándolo absolutamente todo.")
+        ruta.write_text(json.dumps(datos), encoding="utf-8")
+        p = reglas_referencia.proponer(self.carpeta, "todo", self.tomas, [], self.narracion, 111.0)
+        self.assertIn("intriga", next(x for x in p if x["tipo"] == "cierre")["tecnica"])
+
     def test_el_foco_filtra(self):
         p = reglas_referencia.proponer(self.carpeta, "narracion", self.tomas, [], self.narracion, 111.0)
         self.assertTrue(p)
