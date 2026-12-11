@@ -106,6 +106,36 @@ class MapaSonido(unittest.TestCase):
                     frases=[{"id": 4, "fuente": [5, 9], "fuentes": None, "pausa": True}])
         self.assertEqual(r["frases"][0]["pausa_despues_s"], 1.0)
 
+    def test_propuesta_en_el_formato_de_la_mezcla(self):
+        mapa = {"hechos": [{"inicio": 0, "fin": 30, "emocion": "tensión", "importancia": 3}]}
+        fondo = self.d / "fondo.wav"
+        fondo_con_golpe(fondo, 30, 12.35)
+        sonidos = {"eventos": [{"tipo": "golpe", "inicio": 12.0, "fin": 14.0, "fuerza": 0.55},
+                               {"tipo": "animal", "inicio": 20.0, "fin": 22.0, "fuerza": 0.2}],
+                   "por_segundo": segundos(30)}
+        r = M.armar(sonidos, None, 30.0, mapa, fondo)
+        p = M.a_propuesta(r, "abc")
+        self.assertEqual((p["version"], p["huella"]), (1, "abc"))
+        ids = [e["id"] for e in p["eventos"]]
+        self.assertEqual(len(ids), len(set(ids)))
+        for e in p["eventos"]:
+            self.assertIn(e["pista"], ("original", "ambiente", "musica", "pausa"))
+            self.assertIn(e["estado"], ("por_confirmar", "usar", "omitir"))
+            self.assertLess(e["inicio"], e["fin"])
+        por_pista = {e["pista"]: e for e in p["eventos"]}
+        self.assertEqual(por_pista["ambiente"]["inicio"], 0.0)
+        self.assertAlmostEqual(por_pista["pausa"]["fin"], 12.35, delta=0.06)  # silencio justo antes del golpe
+        animal = next(e for e in p["eventos"] if "animal" in e["id"])
+        self.assertEqual(animal["estado"], "omitir")  # evidencia insuficiente: se escucha antes
+
+    def test_propuesta_de_labs_pasa_al_tiempo_de_la_pelicula(self):
+        clips = [{"inicio": 0.0, "fin": 10.0, "pelicula": [500.0, 510.0], "congelado": False},
+                 {"inicio": 10.0, "fin": 20.0, "pelicula": [900.0, 910.0], "congelado": False}]
+        sonidos = {"eventos": [{"tipo": "grito", "inicio": 12.0, "fin": 14.0, "fuerza": 0.6}], "por_segundo": []}
+        p = M.a_propuesta(M.armar(sonidos, None, 20.0), "h", clips)
+        e = p["eventos"][0]
+        self.assertEqual((e["inicio"], e["fin"]), (902.0, 904.0))
+
 
 if __name__ == "__main__":
     unittest.main()
