@@ -21,7 +21,8 @@ Reglas que aplica (las revisa Codex en la mezcla):
   - Donde la película tiene su propia música con el ánimo que pide la escena, se usa esa; si no, música
     nueva con el ánimo del hecho. En suspenso sin música, ambiente de la película y una pausa antes del golpe.
 
-El formato está en docs/21-contrato-mapa-sonido.md.
+El formato está en docs/22-contrato-mapa-sonido.md; para la mezcla se exporta además al formato de
+docs/21-mapa-de-sonido.md (entender/sonido-propuesto.json).
 """
 from __future__ import annotations
 
@@ -278,6 +279,59 @@ def armar(sonidos: dict | None, palabras: dict | None, dur: float, mapa: dict | 
     return datos
 
 
+# ---------------------------------------------------------------- formato de la mezcla (PR #9)
+def _a_pelicula(t: float, clips: list[dict] | None) -> tuple[float, int | None] | None:
+    """Segundo del resumen → segundo de la película (paquete de Labs). Sin clips, es el mismo segundo."""
+    if not clips:
+        return t, None
+    for k, c in enumerate(clips):
+        if c["inicio"] <= t < c["fin"] and not c.get("congelado"):
+            return c["pelicula"][0] + t - c["inicio"], k
+    return None
+
+
+def _tramo(a: float, b: float, clips: list[dict] | None) -> tuple[float, float] | None:
+    ini = _a_pelicula(a, clips)
+    if ini is None:
+        return None
+    if not clips:
+        return a, b
+    c = clips[ini[1]]
+    return ini[0], c["pelicula"][0] + min(b, c["fin"]) - c["inicio"]  # no cruza a otro clip
+
+
+def a_propuesta(datos: dict, huella: str, clips: list[dict] | None = None) -> dict:
+    """El mapa en el formato que importa la mezcla (entender/sonido-propuesto.json, docs/21-mapa-de-sonido.md).
+    Todo va como «por_confirmar»; lo que tiene evidencia insuficiente va como «omitir», para escucharlo y
+    activarlo a mano si sirve."""
+    eventos = []
+
+    def poner(clave, pista, a, b, motivo, estado="por_confirmar"):
+        t = _tramo(a, b, clips)
+        if t and t[1] - t[0] >= 0.2:
+            eventos.append({"id": clave, "pista": pista, "inicio": round(t[0], 3), "fin": round(t[1], 3),
+                            "motivo": motivo, "estado": estado})
+    for m in datos["momentos"]:
+        conf = f" (confianza {m['confianza']})"
+        poner(f"m{m['n']}-{m['que']}", "original", m["inicio"], m["fin"],
+              m["motivo"] + conf + (" " + m["aviso"] if m.get("aviso") else ""),
+              "omitir" if m["evidencia_insuficiente"] else "por_confirmar")
+    por_n = {m["n"]: m for m in datos["momentos"]}
+    for k, e in enumerate(datos["escenas"], 1):
+        if e["evidencia_insuficiente"]:
+            continue
+        pista = {"musica_original": "original", "musica_nueva": "musica", "ambiente": "ambiente"}[e["fondo"]]
+        poner(f"e{k}-{e['fondo']}", pista, e["inicio"], e["fin"],
+              e["motivo"] + (f" Ánimo: {e['animo']}." if e.get("animo") else ""))
+        if e.get("pausa_antes_del_golpe"):
+            golpes = [por_n[n] for n in e["momentos"] if not por_n[n]["evidencia_insuficiente"]]
+            if golpes:
+                g = golpes[0]["inicio"]
+                poner(f"e{k}-pausa", "pausa", max(e["inicio"], g - 1.0), g,
+                      "Silencio de música y ambiente justo antes del golpe, para que el susto se sienta.")
+    return {"version": 1, "huella": huella, "eventos": eventos}
+
+
 def para_proyecto(carpeta: Path, aviso=None) -> dict:
     """Arma y guarda mapa_sonido.json para un proyecto ya entendido (y con guion, si lo tiene)."""
     from .. import guion as guion_mod
@@ -305,4 +359,11 @@ def para_proyecto(carpeta: Path, aviso=None) -> dict:
         frases = [{"id": f.id, "fuente": list(f.fuente), "fuentes": f.fuentes, "pausa": f.pausa} for f in fs]
     datos = armar(sonidos, palabras, dur, mapa, carpeta / "fondo.wav", frases)
     guardar_json(carpeta / "mapa_sonido.json", datos)
+    # la misma propuesta en el formato que importa la mezcla; la huella es la que pide mezcla.fuente()
+    from ..archivos import huella
+    labs = carpeta / "paquete-labs.json"
+    clips = leer(labs)["clips"] if labs.is_file() else None
+    origen = carpeta / "origen.mp4"
+    if labs.is_file() or origen.is_file():
+        guardar_json(ent / "sonido-propuesto.json", a_propuesta(datos, huella(labs if clips else origen), clips))
     return datos
