@@ -368,6 +368,18 @@ def controlar_fish(nombre: str, accion: str):
     return {"ok": True}
 
 
+@app.post("/api/proyectos/{nombre}/fish/marcas/{revision}")
+def marcar_voz_fish(nombre: str, revision: str, marcas: dict):
+    p = _p(nombre)
+    with p.guardia:
+        try:
+            fish.guardar_marcas(p, revision, marcas)
+            fish.iniciar(p)
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
+    return {"ok": True}
+
+
 @app.post("/api/proyectos/{nombre}/fish/lotes/{n}")
 def marcar_fish(nombre: str, n: int, edicion: str = Form(...), ok: bool = Form(...),
                 comentario: str = Form("")):

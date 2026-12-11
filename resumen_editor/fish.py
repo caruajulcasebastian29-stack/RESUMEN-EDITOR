@@ -16,6 +16,8 @@ from .turno import turno
 ESTADO = "fish.json"
 CARPETA = "fish"
 TASA = 44100
+FORMATOS_AUDIO = {".wav": {"wav"}, ".mp3": {"mp3"}, ".m4a": {"m4a", "mov", "mp4"},
+                  ".opus": {"ogg"}}
 
 
 def disponible():
@@ -59,7 +61,7 @@ def copiar(p):
         if f.pausa:
             indicaciones.append("pausa al terminar")
         if f.groseria:
-            indicaciones.append("pronuncia la grosería hasta donde está escrita")
+            indicaciones.append("marca en la app el tramo de la grosería para aplicar el sonido de corte")
         guia.append(" · ".join(indicaciones))
     return {"guion": firma, "texto": texto, "guia": "\n".join(guia)}
 
@@ -87,24 +89,29 @@ def _copiar_insumos(p, carpeta, firma):
 
 
 def importar(p, archivo, nombre, firma):
-    if Path(nombre or "").suffix.lower() != ".wav":
-        raise ValueError("Selecciona el archivo WAV que te entregó Fish Audio.")
+    extension = Path(nombre or "").suffix.lower()
+    if extension not in FORMATOS_AUDIO:
+        raise ValueError("Selecciona un audio WAV, MP3, M4A u Opus.")
+    archivo_entrada = "grabacion" + extension
     carpeta = p.dir / CARPETA / uuid4().hex
     e = p.leer(ESTADO, {})
     try:
         _copiar_insumos(p, carpeta, firma)
-        with archivos.temporal(carpeta / "grabacion.wav") as temporal:
+        with archivos.temporal(carpeta / archivo_entrada) as temporal:
             with temporal.open("wb") as salida:
                 shutil.copyfileobj(archivo, salida)
             medio = archivos.medios(temporal)
-            if medio.get("format", {}).get("format_name") != "wav":
-                raise ValueError("El archivo seleccionado no es un WAV válido.")
+            formatos = set(medio.get("format", {}).get("format_name", "").split(","))
+            if not formatos & FORMATOS_AUDIO[extension] or any(
+                    x.get("codec_type") == "video" and not x.get("disposition", {}).get("attached_pic")
+                    for x in medio.get("streams", [])):
+                raise ValueError("El archivo no coincide con el formato de audio seleccionado.")
             archivos.duracion_pista(medio, "audio")
         p.escribir(ESTADO, dict(e, pendiente=carpeta.name, guion=firma, estado="en_pausa",
-                               mensaje="Grabación guardada."))
+                               mensaje="Grabación guardada.", archivo_entrada=archivo_entrada, marcas=[]))
     except (OSError, subprocess.SubprocessError) as error:
         shutil.rmtree(carpeta, ignore_errors=True)
-        raise ValueError("No se pudo guardar o leer el WAV de Fish Audio.") from error
+        raise ValueError("No se pudo guardar o leer el audio de Fish Audio.") from error
     except BaseException:
         shutil.rmtree(carpeta, ignore_errors=True)
         raise
@@ -131,7 +138,7 @@ def _validar(frases, filas, duracion):
     for f in frases:
         fila = por_id.get(f.id, {})
         estado = fila.get("estado", "faltante")
-        if estado != "alineada":
+        if estado not in {"alineada", "dudosa", "repetida"}:
             razon = fila.get("motivo") or {"faltante": "falta", "repetida": "se repite",
                                           "dudosa": "coincidencia dudosa"}.get(estado, "medición inválida")
             errores.append(f"Frase {f.id} · {razon}")
@@ -143,11 +150,9 @@ def _validar(frases, filas, duracion):
                 or any(t >= s for t, s in zip(limites, limites[1:]))):
             errores.append(f"Frase {f.id} · tiempos o palabras fuera de orden")
             continue
-        marca = fila.get("ancla_voz")
-        if f.ancla and (not _tiempo(marca) or not a <= marca < b):
-            errores.append(f"Frase {f.id} · falta confirmar la acción imprescindible en la voz final")
-            continue
-        tiempos.append(dict(fila, fin=min(b, duracion)))
+        motivo = fila.get("motivo") or {"dudosa": "Coincidencia dudosa", "repetida": "La frase se repite"}.get(estado)
+        avisos = [motivo] if motivo else []
+        tiempos.append(dict(fila, fin=min(b, duracion), avisos=avisos))
         previo = b
     if errores:
         raise ValueError("Revisa la grabación antes de montar. " + " / ".join(errores))
@@ -161,21 +166,33 @@ def _preparar_voz(edicion, wav, tiempos, parada):
     muestras_por_cuadro = TASA // montaje.FPS
     carpeta = edicion.dir / "voz"
     carpeta.mkdir(exist_ok=True)
-    inicio = 0
+    extras = [x for f in tiempos for x in f.get("extras", [])]
     with wave.open(str(wav), "rb") as audio:
         total = audio.getnframes()
+        anterior = None
         for i, fila in enumerate(tiempos):
             parada()
             numero = fila["id"]
-            ultima = i + 1 == len(tiempos)
-            if ultima:
-                fin = math.ceil(total / muestras_por_cuadro) * muestras_por_cuadro
-            else:
-                mitad = (fila["fin"] + tiempos[i + 1]["inicio"]) / 2
-                fin = round(mitad * montaje.FPS) * muestras_por_cuadro
+            siguiente = tiempos[i + 1] if i + 1 < len(tiempos) else None
+            inicio = 0 if anterior is None else round((anterior["fin"] + fila["inicio"]) / 2 * montaje.FPS)
+            fin = (math.ceil(total / muestras_por_cuadro) if siguiente is None else
+                   round((fila["fin"] + siguiente["inicio"]) / 2 * montaje.FPS))
+            antes = anterior["fin"] if anterior else 0
+            despues = siguiente["inicio"] if siguiente else total / TASA
+            sobra_antes = [b for a, b in extras if antes <= a < b <= fila["inicio"]]
+            sobra_despues = [a for a, b in extras if fila["fin"] <= a < b <= despues]
+            if sobra_antes:
+                propuesta = max(fila.get("corte_antes") or 0, *sobra_antes)
+                inicio = max(inicio, math.floor(min(propuesta, fila["inicio"]) * montaje.FPS))
+            if sobra_despues:
+                propuesta = min(fila.get("corte_despues") or despues, *sobra_despues)
+                fin = min(fin, math.ceil(max(propuesta, fila["fin"]) * montaje.FPS))
+            inicio *= muestras_por_cuadro
+            fin *= muestras_por_cuadro
             if fin <= inicio:
                 raise ValueError(f"La frase {numero} no tiene un tramo de voz utilizable.")
             voz = carpeta / f"{numero:03d}.wav"
+            audio.setpos(inicio)
             pcm = audio.readframes(min(fin, total) - inicio)
             with archivos.temporal(voz) as temporal:
                 with wave.open(str(temporal), "wb") as salida:
@@ -187,6 +204,11 @@ def _preparar_voz(edicion, wav, tiempos, parada):
             info = {"limites": [t - offset for t in fila["limites"] if offset < t < fin_segmento],
                     "fin_hablado": min(fila["fin"], fin_segmento) - offset,
                     "cuadros": (fin - inicio) // muestras_por_cuadro}
+            if censura := fila.get("censura_voz"):
+                a, b = censura
+                if not offset <= a < b <= fin_segmento:
+                    raise ValueError(f"Frase {numero} · el tramo marcado para censura cruza el corte.")
+                info["censura"] = [a - offset, b - offset]
             edicion.escribir(f"voz/{numero:03d}.json", info)
             f = dict(por_id[numero])
             if f.get("ancla"):
@@ -195,7 +217,7 @@ def _preparar_voz(edicion, wav, tiempos, parada):
                 f["ancla"] = dict(f["ancla"], voz=fila["ancla_voz"] - offset)
                 f["ancla_voz"] = archivos.huella(voz)
             fila["guion"] = f
-            inicio = fin
+            anterior = fila
     edicion.escribir("guion.json", dict(datos, frases=[fila["guion"] for fila in tiempos]))
 
 
@@ -211,16 +233,62 @@ def _alinear(wav, frases, *, revisar, aviso):
     revisar()
     if resultado["sha256"] != archivos.huella(wav):
         raise ValueError("La grabación cambió durante la medición. Vuelve a importarla.")
-    repetidas = {extra.get("repite") for extra in resultado["sobrantes"]}
-    extras = [extra for extra in resultado["sobrantes"] if extra.get("repite") is None]
-    if extras:
-        extra = extras[0]
-        raise ValueError(f"Se oye texto fuera del guion a los {extra['inicio']:.2f} s. Revisa la grabación.")
     estados = {"ok": "alineada", "falta": "faltante", "revisar": "dudosa"}
-    return [{"id": f["id"], "inicio": f["inicio"], "fin": f["fin"],
-             "estado": "repetida" if f["id"] in repetidas else estados[f["estado"]],
-             "motivo": " ".join(f["avisos"]), "limites": f.get("limites", []), "ancla_voz": f.get("ancla_voz")}
-            for f in resultado["frases"]]
+    filas = [dict(f, estado=estados[f["estado"]], motivo=" ".join(f["avisos"]),
+                  limites=f.get("limites", [])) for f in resultado["frases"]]
+    for extra in resultado["sobrantes"]:
+        con_tiempo = [f for f in filas if _tiempo(f["inicio"]) and _tiempo(f["fin"])]
+        if not con_tiempo:
+            break
+        cercana = min(con_tiempo, key=lambda f: max(f["inicio"] - extra["fin"], extra["inicio"] - f["fin"], 0))
+        cercana.setdefault("extras", []).append([extra["inicio"], extra["fin"]])
+        cercana["motivo"] = (cercana["motivo"] + " " + f"A los {extra['inicio']:.2f} s: {extra['aviso']}").strip()
+    return filas
+
+
+def _marcas(edicion, frases, filas):
+    confirmadas = edicion.leer("marcas.json", {})
+    pendientes = []
+    for f, fila in zip(frases, filas):
+        if not (f.ancla or f.groseria):
+            continue
+        guardada = confirmadas.get(str(f.id), {})
+        ancla = guardada.get("ancla", fila.get("ancla_voz"))
+        intervalo = guardada.get("censura", fila.get("censura_voz"))
+        a, b = fila["inicio"], fila["fin"]
+        ancla_ok = not f.ancla or (_tiempo(ancla) and a <= ancla < b)
+        censura_ok = not f.groseria or (isinstance(intervalo, list) and len(intervalo) == 2
+                                      and all(_tiempo(t) for t in intervalo) and a <= intervalo[0] < intervalo[1] <= b)
+        if not ancla_ok or not censura_ok:
+            pendientes.append({"id": f.id, "hablado": f.hablado, "inicio": a, "fin": b,
+                              "accion": not ancla_ok, "groseria": f.groseria if not censura_ok else None})
+        fila["ancla_voz"], fila["censura_voz"] = ancla, intervalo
+    return pendientes
+
+
+def guardar_marcas(p, revision, marcas):
+    e = p.leer(ESTADO, {})
+    if (not isinstance(marcas, dict) or p.trabajando or not revision
+            or e.get("pendiente") != revision or not e.get("marcas")):
+        raise ValueError("Actualiza el proyecto para confirmar las marcas de esta grabación.")
+    edicion = P.Proyecto(p.dir / CARPETA / revision)
+    guardadas = edicion.leer("marcas.json", {})
+    for f in e["marcas"]:
+        marca = marcas.get(str(f["id"]), {})
+        if not isinstance(marca, dict):
+            raise ValueError("Revisa los tiempos de las marcas.")
+        anterior = dict(guardadas.get(str(f["id"]), {}))
+        if f["accion"] and (t := marca.get("ancla")) is not None:
+            if not _tiempo(t) or not f["inicio"] <= t < f["fin"]:
+                raise ValueError(f"Frase {f['id']} · marca el instante dentro de su tramo de voz.")
+            anterior["ancla"] = t
+        if f["groseria"] and (rango := marca.get("censura")) is not None:
+            if (not isinstance(rango, list) or len(rango) != 2 or not all(_tiempo(t) for t in rango)
+                    or not f["inicio"] <= rango[0] < rango[1] <= f["fin"]):
+                raise ValueError(f"Frase {f['id']} · marca el inicio y fin de la palabra dentro de su tramo.")
+            anterior["censura"] = rango
+        guardadas[str(f["id"])] = anterior
+    edicion.escribir("marcas.json", guardadas)
 
 
 def montar(p, estado, avisar, *, alinear=None):
@@ -235,29 +303,34 @@ def montar(p, estado, avisar, *, alinear=None):
     if not wav.is_file():
         avisar("Preparando la grabación…", 0)
         with archivos.temporal(wav) as temporal:
-            subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-i", str(carpeta / "grabacion.wav"),
+            subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-i", str(carpeta / estado.get("archivo_entrada", "grabacion.wav")),
                             "-map", "0:a:0", "-ac", "1", "-ar", str(TASA), "-c:a", "pcm_s16le", str(temporal)],
                            check=True)
     p.revisar_parada()
     _, frases = guion.cargar(carpeta / "guion-provisional.json")
     with wave.open(str(wav), "rb") as audio:
         dur = audio.getnframes() / TASA
-    firma = {"guion": estado["guion"], "wav": archivos.huella(wav)}
+    firma = {"version": 2, "guion": estado["guion"], "wav": archivos.huella(wav)}
     registro = edicion.leer("medicion.json", {})
     if registro.get("firma") != firma:
         entrada = [dict(id=f.id, hablado=f.hablado, ancla=f.ancla) for f in frases]
         filas = alinear(wav, entrada, revisar=p.revisar_parada, aviso=avisar)
-        filas = _validar(frases, filas, dur)
         edicion.escribir("medicion.json", dict(firma=firma, filas=filas))
     else:
-        filas = _validar(frases, registro["filas"], dur)
+        filas = registro["filas"]
+    filas = _validar(frases, filas, dur)
+    if pendientes := _marcas(edicion, frases, filas):
+        p.escribir(ESTADO, dict(estado, estado="confirmar", marcas=pendientes,
+                               mensaje="Escucha la grabación y confirma las marcas señaladas."))
+        return
     avisar("Reajustando imágenes y sonido a la voz final…", 0)
     _preparar_voz(edicion, wav, filas, p.revisar_parada)
-    edicion.montar(voz_externa=True, avance=avisar)
+    edicion.montar(voz_externa=True, avance=avisar,
+                   avisos_lotes={f["id"]: f["avisos"] for f in filas if f["avisos"]})
     p.revisar_parada()
     anterior = estado.get("lista")
     p.escribir(ESTADO, dict(estado, lista=carpeta.name, guion_lista=estado["guion"], pendiente=None,
-                           estado="lista", mensaje="Segunda edición lista para revisar.", progreso=100))
+                           estado="lista", mensaje="Segunda edición lista para revisar.", progreso=100, marcas=[]))
     if anterior:
         shutil.rmtree(p.dir / CARPETA / anterior, ignore_errors=True)
 

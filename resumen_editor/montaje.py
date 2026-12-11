@@ -7,6 +7,7 @@ mapache; debajo, la voz nueva y, si existe, la música y los efectos del origina
 from __future__ import annotations
 
 import json
+import math
 import subprocess
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
@@ -108,16 +109,22 @@ def _tam_origen(video: Path) -> tuple[int, int]:
     return tamano(video)
 
 
-def _audio_frase(f: Frase, voz: Path, muestras: int, trabajo: Path, fondo: Path | None, trozos, *, voz_final=False) -> Path:
+def _audio_frase(f: Frase, voz: Path, muestras: int, trabajo: Path, fondo: Path | None, trozos, *, voz_final=None) -> Path:
     """Voz + sonido de corte en la grosería + fondo del original (si se separó) bajo la voz."""
     cfg = estilo("montaje")
     salida = trabajo / f"audio_{f.id:03d}.wav"
     entradas = ["-i", str(voz)]
     cadena = ["[0:a]aresample=44100,aformat=channel_layouts=mono"]
-    if f.groseria and not voz_final:
+    if f.groseria:
         corte = recursos.sonido_corte(trabajo / "corte.wav")
-        ini = max(0.0, duracion_audio(voz) - cfg["groseria"]["dur_s"] * 0.8)
-        cadena[0] += f",volume=enable='gte(t,{ini:.3f})':volume=0"  # la palabra queda cortada
+        if voz_final:
+            inicio, fin = voz_final["censura"]
+            muestra_ini, muestra_fin = math.floor(inicio * 44100), math.ceil(fin * 44100)
+            ini = muestra_ini / 44100
+            cadena[0] += f",aeval='if(gte(n,{muestra_ini})*lt(n,{muestra_fin}),0,val(0))'"
+        else:
+            ini = max(0.0, duracion_audio(voz) - cfg["groseria"]["dur_s"] * 0.8)
+            cadena[0] += f",volume=enable='gte(t,{ini:.3f})':volume=0"
         entradas += ["-i", str(corte)]
         ms = int(ini * 1000)
         cadena.append(f"[1:a]adelay={ms}|{ms},aresample=44100,aformat=channel_layouts=mono")
@@ -165,7 +172,7 @@ def montar_frase(f: Frase, voz: Path, video: Path, cortes, excluidos, logo, tama
         trozos = elegir_planos(f.fuente, dur, cortes, excluidos)
     base = trabajo / f"base_{f.id:03d}.mp4"
     _render_base(video, trozos, logo, tamano, base)
-    audio = _audio_frase(f, voz, cuadros * (44100 // FPS), trabajo, fondo, trozos, voz_final=voz_final is not None)
+    audio = _audio_frase(f, voz, cuadros * (44100 // FPS), trabajo, fondo, trozos, voz_final=voz_final)
 
     entradas = []
     faltantes = max(0, cuadros - _cuadros(base))

@@ -294,7 +294,7 @@
     </div>
     <div class="panel oculto" id="panel-fish">
       <h2>Voz final con Fish Audio</h2>
-      <p>Cuando te guste el montaje provisional, copia su texto y genéralo en Fish Audio. Trae el WAV a este mismo proyecto para reajustar los cortes a la nueva voz.</p>
+      <p>Cuando te guste el montaje provisional, copia su texto y genéralo en Fish Audio. Trae el audio a este mismo proyecto para reajustar los cortes a la nueva voz.</p>
       <div class="acciones">
         <button id="fish-copiar" type="button">Copiar texto para Fish Audio</button>
       </div>
@@ -306,9 +306,9 @@
         <pre class="detalle" id="fish-guia"></pre>
       </details>
       <form id="fish-form">
-        <label for="fish-wav">Grabación final de Fish Audio (WAV)</label>
+        <label for="fish-wav">Grabación final de Fish Audio (WAV, MP3, M4A u Opus)</label>
         <div class="acciones">
-          <input type="file" id="fish-wav" name="audio" accept=".wav,audio/wav" required>
+          <input type="file" id="fish-wav" name="audio" accept=".wav,.mp3,.m4a,.opus" required>
           <button id="fish-importar" type="submit" class="principal">Importar y reajustar cortes</button>
           <button id="fish-abortar" type="button" class="oculto">Cancelar subida</button>
         </div>
@@ -321,6 +321,7 @@
         <button id="fish-reanudar" type="button" class="oculto">Reanudar</button>
         <button id="fish-cancelar" type="button" class="oculto">Descartar grabación pendiente</button>
       </div>
+      <div id="fish-marcas"></div>
       <div id="fish-resultado"></div>
     </div>
   </section>
@@ -941,9 +942,12 @@ async function refrescar() {
 
 let fishSubiendo = false;
 let fishResultado = "";
+let fishMarcas = "";
 
 function reiniciarFish() {
   fishResultado = "";
+  fishMarcas = "";
+  $("#fish-marcas").replaceChildren();
   $("#fish-form").reset();
   $("#fish-textos").classList.add("oculto");
   $("#fish-resultado").replaceChildren();
@@ -957,16 +961,17 @@ function pintarFish(f, ocupado, editando) {
   const mensajes = [];
   if (!f.disponible) mensajes.push("Falta el alineador de voz final en esta versión.");
   if (f.estado === "trabajando" && !editando && f.pendiente) {
-    mensajes.push("El trabajo se interrumpió. Pulsa «Reanudar» para continuar con el WAV guardado.");
+    mensajes.push("El trabajo se interrumpió. Pulsa «Reanudar» para continuar con el audio guardado.");
   } else if (f.mensaje) mensajes.push(f.mensaje);
   if (f.desactualizado) mensajes.push("El guion provisional cambió después de crear esta segunda edición.");
   $("#fish-estado").textContent = mensajes.join(" ");
   $("#fish-progreso").classList.toggle("oculto", !editando);
   $("#fish-progreso i").style.width = (f.progreso || 0) + "%";
   $("#fish-pausar").classList.toggle("oculto", !editando);
-  $("#fish-reanudar").classList.toggle("oculto", ocupado || !f.pendiente);
+  $("#fish-reanudar").classList.toggle("oculto", ocupado || !f.pendiente || f.estado === "confirmar");
   $("#fish-reanudar").textContent = f.estado === "error" ? "Reintentar" : "Reanudar";
   $("#fish-cancelar").classList.toggle("oculto", ocupado || !f.pendiente);
+  pintarMarcasFish(f, ocupado);
   const firma = JSON.stringify([f.edicion, f.lotes]);
   if (fishResultado === firma) return;
   fishResultado = firma;
@@ -1019,10 +1024,113 @@ function pintarFish(f, ocupado, editando) {
       };
       fila.append(boton);
     }
-    lote.append(etiqueta, clip, fila);
+    lote.append(etiqueta, clip);
+    for (const aviso of l.avisos || []) {
+      const texto = document.createElement("p");
+      texto.className = "aviso";
+      texto.textContent = aviso;
+      lote.append(texto);
+    }
+    lote.append(fila);
     lotes.append(lote);
   }
   zona.append(titulo, video, descarga, lotes);
+}
+
+function pintarMarcasFish(f, ocupado) {
+  const marcas = f.pendiente ? (f.marcas || []) : [];
+  const firma = JSON.stringify([f.pendiente, marcas]);
+  const zona = $("#fish-marcas");
+  if (fishMarcas === firma) {
+    for (const boton of zona.querySelectorAll("button")) boton.disabled = ocupado;
+    return;
+  }
+  fishMarcas = firma;
+  zona.replaceChildren();
+  if (!marcas.length) return;
+  const nombre = actual;
+  const form = document.createElement("form");
+  const guia = document.createElement("p");
+  guia.textContent = "Escucha cada frase. Pausa donde empieza la palabra de la acción o en los dos límites de la grosería y usa «Usar este segundo».";
+  const audio = document.createElement("audio");
+  audio.src = `/api/proyectos/${encodeURIComponent(nombre)}/archivo/fish/${f.pendiente}/grabacion-pcm.wav`;
+  audio.controls = true;
+  audio.preload = "metadata";
+  audio.style.width = "100%";
+  form.append(guia, audio);
+  const entradas = {};
+  const campo = (contenedor, titulo, f) => {
+    const fila = document.createElement("div");
+    fila.className = "acciones";
+    const etiqueta = document.createElement("label");
+    const input = document.createElement("input");
+    input.type = "number";
+    input.step = "0.001";
+    input.min = f.inicio.toFixed(3);
+    input.max = f.fin.toFixed(3);
+    input.required = true;
+    etiqueta.append(titulo + " (s) ", input);
+    const captura = document.createElement("button");
+    captura.type = "button";
+    captura.textContent = "Usar este segundo";
+    captura.onclick = () => {
+      if (!Number.isFinite(audio.duration)) return;
+      audio.pause();
+      input.value = audio.currentTime.toFixed(3);
+    };
+    fila.append(etiqueta, captura);
+    contenedor.append(fila);
+    return input;
+  };
+  for (const f of marcas) {
+    const bloque = document.createElement("fieldset");
+    const titulo = document.createElement("legend");
+    titulo.textContent = `Frase ${f.id} · ${f.inicio.toFixed(3)} a ${f.fin.toFixed(3)} s`;
+    const texto = document.createElement("p");
+    texto.textContent = f.hablado;
+    const saltar = document.createElement("button");
+    saltar.type = "button";
+    saltar.textContent = "Escuchar desde esta frase";
+    saltar.onclick = () => {
+      if (!Number.isFinite(audio.duration)) return;
+      audio.currentTime = f.inicio;
+      audio.play().catch(() => {});
+    };
+    bloque.append(titulo, texto, saltar);
+    const item = entradas[f.id] = {};
+    if (f.accion) item.ancla = campo(bloque, "Inicio de la palabra de la acción", f);
+    if (f.groseria) {
+      item.censura = [campo(bloque, "Inicio de la grosería", f), campo(bloque, "Fin de la grosería", f)];
+    }
+    form.append(bloque);
+  }
+  const confirmar = document.createElement("button");
+  confirmar.type = "submit";
+  confirmar.className = "principal";
+  confirmar.textContent = "Guardar marcas y montar";
+  form.append(confirmar);
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    confirmar.disabled = true;
+    const datos = {};
+    for (const [id, item] of Object.entries(entradas)) {
+      datos[id] = {};
+      if (item.ancla) datos[id].ancla = item.ancla.valueAsNumber;
+      if (item.censura) datos[id].censura = item.censura.map(input => input.valueAsNumber);
+    }
+    try {
+      const r = await fetch(`/api/proyectos/${encodeURIComponent(nombre)}/fish/marcas/${f.pendiente}`,
+                            {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(datos)});
+      if (!r.ok) avisar(await detalle(r, "No se pudieron guardar las marcas."));
+      if (nombre === actual) refrescar();
+    } catch (_) {
+      avisar("No se pudieron guardar las marcas. Vuelve a intentarlo.");
+    } finally {
+      confirmar.disabled = false;
+    }
+  };
+  zona.append(form);
+  for (const boton of zona.querySelectorAll("button")) boton.disabled = ocupado;
 }
 
 $("#fish-copiar").onclick = async () => {
