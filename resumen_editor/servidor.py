@@ -5,6 +5,7 @@ Al abrir el programa se levanta en http://127.0.0.1:8765 y se abre solo. No se u
 from __future__ import annotations
 
 import json
+import subprocess
 import shutil
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -18,7 +19,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
-from . import archivos, laboratorio, proyecto as P
+from . import archivos, laboratorio, mezcla, proyecto as P
 from .config import RAIZ
 from .guion import validar_ancla
 from .turno import TURNO as _turno, turno
@@ -210,6 +211,8 @@ def detener(nombre: str):
 @app.delete("/api/proyectos/{nombre}")
 def eliminar(nombre: str):
     p = _p(nombre)
+    if (ex := _exportes.get(nombre)) and ex["hilo"].is_alive():
+        raise HTTPException(409, "Detén la exportación antes de eliminar el proyecto.")
     try:
         p.eliminar()
     except RuntimeError as e:
@@ -268,33 +271,40 @@ _exportes: dict[str, dict] = {}
 @app.post("/api/proyectos/{nombre}/exportar")
 def exportar(nombre: str, formato: str = Form("youtube"), partes: int = Form(1)):
     p = _p(nombre)
-    if formato not in {"youtube", "tiktok", "editable"}:
-        raise HTTPException(422, "El formato de exportación no es válido.")
-    if p.trabajando or p.estado().get("montaje_pendiente"):
-        raise HTTPException(409, "Termina de actualizar el montaje antes de exportar.")
-    ex = _exportes.get(nombre)
-    if ex and ex["hilo"].is_alive():
-        raise HTTPException(409, "Ya está exportando; espera o cancélalo.")
-    parar = threading.Event()
-    ex = {"parar": parar, "estado": {"mensaje": "Empezando a exportar…", "progreso": 0, "formato": formato,
-                                      "partes": max(1, min(6, partes))}}
+    with p._bloqueo_mezcla:
+        if formato not in {"youtube", "tiktok", "editable", "sonido"}:
+            raise HTTPException(422, "El formato de exportación no es válido.")
+        if p.trabajando or p.estado().get("montaje_pendiente"):
+            raise HTTPException(409, "Termina de actualizar el montaje antes de exportar.")
+        ex = _exportes.get(nombre)
+        if ex and ex["hilo"].is_alive():
+            raise HTTPException(409, "Ya está exportando; espera o cancélalo.")
+        parar = threading.Event()
+        ex = {"parar": parar, "estado": {"mensaje": "Empezando a exportar…", "progreso": 0, "formato": formato,
+                                          "partes": max(1, min(6, partes))}}
 
-    def aviso(m, pr):
-        ex["estado"].update(mensaje=m, progreso=round(pr, 2))
+        def aviso(m, pr):
+            ex["estado"].update(mensaje=m, progreso=round(pr, 2))
 
-    def trabajo():
-        try:
-            salidas = p.exportar(formato, ex["estado"]["partes"], aviso=aviso, parar=parar)
-            ex["estado"].update(mensaje="Listo", progreso=100, archivos=[str(x) for x in salidas],
-                                descargas=[x.relative_to(p.dir).as_posix() for x in salidas], error=None)
-        except P.Cancelado:
-            ex["estado"].update(mensaje="Exportación cancelada.", progreso=0, cancelado=True)
-        except Exception as e:
-            ex["estado"].update(error=f"No se pudo exportar: {e}", progreso=0)
-    ex["hilo"] = threading.Thread(target=trabajo, daemon=True)
-    _exportes[nombre] = ex
-    ex["hilo"].start()
-    return {"ok": True}
+        def trabajo():
+            try:
+                if formato == "sonido":
+                    def revisar():
+                        if parar.is_set():
+                            raise P.Cancelado()
+                    salidas = mezcla.exportar(p, aviso, revisar)
+                else:
+                    salidas = p.exportar(formato, ex["estado"]["partes"], aviso=aviso, parar=parar)
+                ex["estado"].update(mensaje="Listo", progreso=100, archivos=[str(x) for x in salidas],
+                                    descargas=[x.relative_to(p.dir).as_posix() for x in salidas], error=None)
+            except P.Cancelado:
+                ex["estado"].update(mensaje="Exportación cancelada.", progreso=0, cancelado=True)
+            except Exception as e:
+                ex["estado"].update(error=f"No se pudo exportar: {e}", progreso=0)
+        ex["hilo"] = threading.Thread(target=trabajo, daemon=True)
+        _exportes[nombre] = ex
+        ex["hilo"].start()
+        return {"ok": True}
 
 
 @app.get("/api/proyectos/{nombre}/exportar")
@@ -311,6 +321,47 @@ def cancelar_exportar(nombre: str):
     if ex:
         ex["parar"].set()
     return {"ok": True}
+
+
+@app.get("/api/proyectos/{nombre}/sonido")
+def ver_sonido(nombre: str):
+    p = _p(nombre)
+    ex = _exportes.get(nombre)
+    return dict(mezcla.estado(p), ocupado=p.trabajando or bool(ex and ex["hilo"].is_alive()))
+
+
+def _sonido_editable(nombre):
+    p = _p(nombre)
+    ex = _exportes.get(nombre)
+    if p.trabajando or (ex and ex["hilo"].is_alive()):
+        raise HTTPException(409, "Espera a que termine el trabajo del proyecto.")
+    return p
+
+
+@app.post("/api/proyectos/{nombre}/sonido/mapa")
+def guardar_sonido(nombre: str, mapa: dict):
+    p = _p(nombre)
+    with p._bloqueo_mezcla:
+        _sonido_editable(nombre)
+        try:
+            p.escribir(f"{mezcla.CARPETA}/mapa.json", mezcla.validar(p, mapa))
+        except (OSError, ValueError) as error:
+            raise HTTPException(422, str(error)) from error
+        return {"ok": True}
+
+
+@app.post("/api/proyectos/{nombre}/sonido/pistas/{pista}")
+def cargar_pista_sonido(nombre: str, pista: str, audio: UploadFile = File(...)):
+    p = _p(nombre)
+    with p._bloqueo_mezcla:
+        _sonido_editable(nombre)
+        try:
+            mezcla.guardar_pista(p, pista, audio.file, audio.filename)
+        except (OSError, ValueError) as error:
+            raise HTTPException(422, str(error)) from error
+        except subprocess.SubprocessError as error:
+            raise HTTPException(422, "No se pudo leer una pista de audio de ese archivo.") from error
+        return {"ok": True}
 
 
 @app.get("/api/proyectos/{nombre}/archivo/{ruta:path}")

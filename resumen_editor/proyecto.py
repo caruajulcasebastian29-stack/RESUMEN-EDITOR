@@ -72,6 +72,7 @@ class Proyecto:
         self.dir = Path(carpeta)
         self._hilo: threading.Thread | None = None
         self._parar = threading.Event()
+        self._bloqueo_mezcla = threading.Lock()
 
     @property
     def trabajando(self) -> bool:
