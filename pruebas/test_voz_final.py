@@ -107,6 +107,87 @@ class VozFinal(unittest.TestCase):
     def test_marcas_del_guion_no_cuentan_como_palabras(self):
         self.assertEqual(V.normal("[rata] ¡Qué niña tan rara! [gesto: burla]"), ["que", "niña", "tan", "rara"])
 
+    # ---- casos de la revisión de Codex (PR #7) ----
+    def _dos(self, guion, textos, pausas=(0.4, 0.5)):
+        wav = self.d / "voz.wav"
+        tiempos = grabar([2.6] * len(textos), list(pausas) + [0.5] * (len(textos) - len(pausas)), wav)
+        frases = [{"id": i + 1, "hablado": t} for i, t in enumerate(guion)]
+        return V.alinear(wav, frases, transcripcion=(tiempos, textos)), tiempos
+
+    def test_negacion_perdida_va_a_revisar(self):
+        r, _ = self._dos(["El guardia no abrió la puerta después del incendio.", "Todos corren."],
+                         ["El guardia abrió la puerta después del incendio.", "Todos corren."])
+        self.assertEqual(r["frases"][0]["estado"], "revisar")
+        self.assertTrue(any("«no»" in a for a in r["frases"][0]["avisos"]))
+
+    def test_negacion_anadida_va_a_revisar(self):
+        r, _ = self._dos(["El guardia abrió la puerta después del incendio.", "Todos corren."],
+                         ["El guardia no abrió la puerta después del incendio.", "Todos corren."])
+        self.assertEqual(r["frases"][0]["estado"], "revisar")
+
+    def test_verbo_cambiado_va_a_revisar(self):
+        r, _ = self._dos(["Ana salva al niño del río.", "Todos aplauden."],
+                         ["Ana salta al niño del río.", "Todos aplauden."])
+        self.assertEqual(r["frases"][0]["estado"], "revisar")
+        self.assertTrue(any("«salta»" in a and "«salva»" in a for a in r["frases"][0]["avisos"]))
+        self.assertLess(r["frases"][0]["cobertura"], 1.0)
+
+    def test_repeticion_de_dos_palabras_se_detecta(self):
+        wav = self.d / "voz.wav"
+        tiempos = grabar([1.2, 1.2, 2.0], [0.4, 0.5, 0.5], wav)
+        frases = [{"id": 1, "hablado": "Vamos ahora."}, {"id": 2, "hablado": "Mira esa puerta."}]
+        r = V.alinear(wav, frases, transcripcion=(tiempos, ["Vamos ahora.", "Vamos ahora.", "Mira esa puerta."]))
+        self.assertEqual(r["frases"][0]["estado"], "revisar")
+        self.assertEqual(r["sobrantes"][0]["repite"], 1)
+        # la lectura que se usa no arrastra la otra: el corte deja fuera la repetición
+        x, sb = r["frases"][0], r["sobrantes"][0]
+        self.assertTrue(x["corte_despues"] <= sb["inicio"] or x["corte_antes"] >= sb["fin"])
+
+    def test_repeticion_escrita_en_el_guion_no_avisa(self):
+        wav = self.d / "voz.wav"
+        tiempos = grabar([1.2, 1.2, 2.0], [0.4, 0.5, 0.5], wav)
+        frases = [{"id": 1, "hablado": "Vamos ahora."}, {"id": 2, "hablado": "Vamos ahora."},
+                  {"id": 3, "hablado": "Mira esa puerta."}]
+        r = V.alinear(wav, frases, transcripcion=(tiempos, ["Vamos ahora.", "Vamos ahora.", "Mira esa puerta."]))
+        self.assertEqual(r["resumen"], {"ok": 3, "revisar": 0, "falta": 0})
+        self.assertEqual(r["sobrantes"], [])
+
+    def test_pausa_de_80_ms_sirve_para_cortar(self):
+        # dos frases correctas dentro de una misma transcripción, con 80 ms de silencio real entre ellas
+        wav = self.d / "voz.wav"
+        tiempos = grabar([2.0, 2.6], [0.4, 0.08], wav)
+        frases = [{"id": 1, "hablado": "Siempre saca buenas notas."},
+                  {"id": 2, "hablado": "Pero todo cambia cuando entra a la universidad."}]
+        r = V.alinear(wav, frases, transcripcion=([[tiempos[0][0], tiempos[1][1]]],
+                                                   [frases[0]["hablado"] + " " + frases[1]["hablado"]]))
+        self.assertEqual(r["resumen"], {"ok": 2, "revisar": 0, "falta": 0})
+        self.assertAlmostEqual(r["frases"][0]["fin"], tiempos[0][1], delta=0.03)
+        self.assertAlmostEqual(r["frases"][1]["inicio"], tiempos[1][0], delta=0.03)
+
+    def test_momento_imprescindible_pide_confirmacion(self):
+        wav = self.d / "voz.wav"
+        tiempos = grabar([2.5, 3.0], [0.4, 0.5], wav)
+        frases = [{"id": 1, "hablado": GUION[0]["hablado"]},
+                  {"id": 2, "hablado": GUION[1]["hablado"], "ancla": {"inicio": 10, "fin": 11, "voz": 1.0},
+                   "dur_provisional": 2.0}]
+        r = V.alinear(wav, frases, transcripcion=(tiempos, [f["hablado"] for f in frases]))
+        x = r["frases"][1]
+        self.assertEqual(x["estado"], "revisar")
+        self.assertAlmostEqual(x["ancla_sugerida"], (tiempos[1][0] + tiempos[1][1]) / 2, delta=0.05)
+        self.assertEqual(r["tiempos_palabra"], "estimados")
+
+    def test_cortar_no_toca_la_voz_provisional(self):
+        wav = self.d / "voz.wav"
+        tiempos = grabar([2.5, 3.0, 2.6, 3.4], [0.4, 0.5, 0.3, 0.6], wav)
+        provisional = self.d / "proyecto" / "voz"
+        provisional.mkdir(parents=True)
+        (provisional / "001.wav").write_bytes(b"provisional")
+        antes = V.huella(provisional / "001.wav")
+        r = V.alinear(wav, GUION, transcripcion=(tiempos, [g["hablado"] for g in GUION]))
+        V.cortar(wav, r, self.d / "proyecto" / "voz_final" / "voz")
+        self.assertEqual(V.huella(provisional / "001.wav"), antes)
+        self.assertTrue((self.d / "proyecto" / "voz_final" / "voz" / "004.wav").is_file())
+
 
 if __name__ == "__main__":
     unittest.main()
