@@ -292,6 +292,37 @@
       <p>Acorta o corrige una frase si su voz excede el material disponible.</p>
       <div id="guion"></div>
     </div>
+    <div class="panel oculto" id="panel-fish">
+      <h2>Voz final con Fish Audio</h2>
+      <p>Cuando te guste el montaje provisional, copia su texto y genéralo en Fish Audio. Trae el WAV a este mismo proyecto para reajustar los cortes a la nueva voz.</p>
+      <div class="acciones">
+        <button id="fish-copiar" type="button">Copiar texto para Fish Audio</button>
+      </div>
+      <details id="fish-textos" class="oculto">
+        <summary>Ver el texto copiado y la guía de interpretación</summary>
+        <label for="fish-texto">Texto para generar la voz</label>
+        <textarea id="fish-texto" rows="5" readonly></textarea>
+        <p>La guía es para dirigir la interpretación. Pega solamente el texto que se debe oír.</p>
+        <pre class="detalle" id="fish-guia"></pre>
+      </details>
+      <form id="fish-form">
+        <label for="fish-wav">Grabación final de Fish Audio (WAV)</label>
+        <div class="acciones">
+          <input type="file" id="fish-wav" name="audio" accept=".wav,audio/wav" required>
+          <button id="fish-importar" type="submit" class="principal">Importar y reajustar cortes</button>
+          <button id="fish-abortar" type="button" class="oculto">Cancelar subida</button>
+        </div>
+      </form>
+      <div class="barra oculto" id="fish-subida"><i></i></div>
+      <p id="fish-estado" role="status"></p>
+      <div class="barra oculto" id="fish-progreso"><i></i></div>
+      <div class="acciones">
+        <button id="fish-pausar" type="button" class="oculto">Pausar</button>
+        <button id="fish-reanudar" type="button" class="oculto">Reanudar</button>
+        <button id="fish-cancelar" type="button" class="oculto">Descartar grabación pendiente</button>
+      </div>
+      <div id="fish-resultado"></div>
+    </div>
   </section>
 </main>
 
@@ -704,8 +735,8 @@ function etiquetas(texto) {
 }
 
 async function abrir(nombre) {
-  actual = nombre; lotesPintados = ""; mostrar("proyecto"); $("#titulo").textContent = nombre;
-  for (const id of ["panel-diagnostico", "panel-limpieza", "panel-guion", "panel-lotes"]) $("#" + id).classList.add("oculto");
+  actual = nombre; lotesPintados = ""; reiniciarFish(); mostrar("proyecto"); $("#titulo").textContent = nombre;
+  for (const id of ["panel-diagnostico", "panel-limpieza", "panel-guion", "panel-lotes", "panel-fish"]) $("#" + id).classList.add("oculto");
   $("#ruta-proyecto").replaceChildren();
   clearInterval(temporizador);
   await refrescar();
@@ -732,7 +763,8 @@ async function refrescar() {
   if (e.interrumpido && !e.error) $("#mensaje").textContent = `Se quedó a medias (${e.progreso||0} %): la app se cerró mientras trabajaba. Lo hecho está guardado; pulsa «Reanudar».`;
   $("#btn-continuar").classList.toggle("oculto", d.trabajando || !(e.error || e.detenido || e.interrumpido || e.paso === "auditoria"));
   $("#btn-continuar").textContent = e.paso === "auditoria" ? "Aprobar diagnóstico y continuar" : "Reanudar";
-  $("#btn-detener").classList.toggle("oculto", !d.trabajando);
+  $("#btn-detener").classList.toggle("oculto", !d.trabajando || d.trabajo_fish);
+  pintarFish(d.fish, d.trabajando, d.trabajo_fish);
 
   if (d.pelicula || d.diagnostico) {
     $("#panel-diagnostico").classList.remove("oculto");
@@ -891,7 +923,8 @@ async function refrescar() {
     }
   }
   const secciones = [["panel-estado", "Estado"], ["panel-diagnostico", "Diagnóstico"],
-                      ["panel-limpieza", "Limpieza"], ["panel-guion", "Guion"], ["panel-lotes", "Lotes y exportación"]];
+                      ["panel-limpieza", "Limpieza"], ["panel-guion", "Guion"], ["panel-lotes", "Lotes y exportación"],
+                      ["panel-fish", "Voz final"]];
   const navegacion = secciones.filter(([id]) => !$("#" + id).classList.contains("oculto"));
   const ruta = $("#ruta-proyecto");
   const firmaRuta = JSON.stringify(navegacion);
@@ -904,6 +937,140 @@ async function refrescar() {
       return enlace;
     }));
   }
+}
+
+let fishSubiendo = false;
+let fishResultado = "";
+
+function reiniciarFish() {
+  fishResultado = "";
+  $("#fish-form").reset();
+  $("#fish-textos").classList.add("oculto");
+  $("#fish-resultado").replaceChildren();
+}
+
+function pintarFish(f, ocupado, editando) {
+  if (!f) return;
+  $("#panel-fish").classList.toggle("oculto", !f.copiar && !f.lista && !f.pendiente);
+  $("#fish-copiar").disabled = ocupado || !f.copiar;
+  $("#fish-importar").disabled = ocupado || !f.copiar || !f.disponible || fishSubiendo;
+  const mensajes = [];
+  if (!f.disponible) mensajes.push("Falta el alineador de voz final en esta versión.");
+  if (f.estado === "trabajando" && !editando && f.pendiente) {
+    mensajes.push("El trabajo se interrumpió. Pulsa «Reanudar» para continuar con el WAV guardado.");
+  } else if (f.mensaje) mensajes.push(f.mensaje);
+  if (f.desactualizado) mensajes.push("El guion provisional cambió después de crear esta segunda edición.");
+  $("#fish-estado").textContent = mensajes.join(" ");
+  $("#fish-progreso").classList.toggle("oculto", !editando);
+  $("#fish-progreso i").style.width = (f.progreso || 0) + "%";
+  $("#fish-pausar").classList.toggle("oculto", !editando);
+  $("#fish-reanudar").classList.toggle("oculto", ocupado || !f.pendiente);
+  $("#fish-reanudar").textContent = f.estado === "error" ? "Reintentar" : "Reanudar";
+  $("#fish-cancelar").classList.toggle("oculto", ocupado || !f.pendiente);
+  const firma = JSON.stringify([f.edicion, f.lotes]);
+  if (fishResultado === firma) return;
+  fishResultado = firma;
+  const zona = $("#fish-resultado");
+  zona.replaceChildren();
+  if (!f.edicion) return;
+  const url = "/api/proyectos/" + encodeURIComponent(actual) + "/archivo/" + f.edicion;
+  const titulo = document.createElement("h3");
+  titulo.textContent = "Segunda edición";
+  const video = document.createElement("video");
+  video.src = url + "/resumen.mp4";
+  video.controls = true;
+  video.preload = "metadata";
+  video.style.width = "100%";
+  const descarga = document.createElement("a");
+  descarga.href = video.src;
+  descarga.download = "resumen-voz-final.mp4";
+  descarga.textContent = "Descargar MP4 con la voz final";
+  const lotes = document.createElement("div");
+  lotes.className = "lotes";
+  for (const l of f.lotes) {
+    const lote = document.createElement("div");
+    lote.className = "frase";
+    const etiqueta = document.createElement("b");
+    etiqueta.textContent = `Lote ${l.n} · ${l.estado === "ok" ? "Aprobado" : l.estado === "rehacer" ? "Pide revisión" : "Pendiente"}`;
+    const clip = video.cloneNode();
+    clip.src = url + "/trabajo/" + l.archivo;
+    const fila = document.createElement("div");
+    fila.className = "fila";
+    const nota = document.createElement("input");
+    nota.value = l.comentario || "";
+    nota.placeholder = "Comentario (opcional)";
+    nota.setAttribute("aria-label", "Comentario del lote " + l.n);
+    fila.append(nota);
+    for (const ok of [true, false]) {
+      const boton = document.createElement("button");
+      boton.type = "button";
+      boton.className = ok ? "ok-btn" : "x-btn";
+      boton.textContent = ok ? "✓" : "✗";
+      boton.setAttribute("aria-label", ok ? "Aprobar lote" : "Pedir revisión del lote");
+      const nombre = actual;
+      boton.onclick = async () => {
+        const datos = new FormData();
+        datos.append("edicion", f.lista);
+        datos.append("ok", ok);
+        datos.append("comentario", nota.value);
+        const r = await fetch(`/api/proyectos/${encodeURIComponent(nombre)}/fish/lotes/${l.n}`, {method:"POST", body:datos});
+        if (!r.ok) avisar(await detalle(r, "No se pudo guardar la decisión."));
+        if (nombre === actual) refrescar();
+      };
+      fila.append(boton);
+    }
+    lote.append(etiqueta, clip, fila);
+    lotes.append(lote);
+  }
+  zona.append(titulo, video, descarga, lotes);
+}
+
+$("#fish-copiar").onclick = async () => {
+  const nombre = actual;
+  try {
+    const r = await fetch(`/api/proyectos/${encodeURIComponent(nombre)}/fish/guion`);
+    if (!r.ok) throw new Error(await detalle(r, "No se pudo preparar el guion."));
+    const d = await r.json();
+    if (actual !== nombre) return;
+    sessionStorage.setItem("fish-guion-" + nombre, d.guion);
+    $("#fish-texto").value = d.texto;
+    $("#fish-guia").textContent = d.guia;
+    $("#fish-textos").classList.remove("oculto");
+    try {
+      await navigator.clipboard.writeText(d.texto);
+      avisar("Texto copiado para Fish Audio.");
+    } catch (_) {
+      $("#fish-textos").open = true;
+      $("#fish-texto").select();
+      avisar("Seleccioné el texto. Puedes copiarlo desde el recuadro.");
+    }
+  } catch (e) { avisar(e.message); }
+};
+
+$("#fish-form").onsubmit = e => {
+  e.preventDefault();
+  const nombre = actual;
+  const firma = sessionStorage.getItem("fish-guion-" + nombre);
+  if (!firma) { avisar("Primero pulsa «Copiar texto para Fish Audio» en este proyecto."); return; }
+  const formulario = e.currentTarget, datos = new FormData(formulario);
+  datos.append("guion", firma);
+  fishSubiendo = true;
+  $("#fish-importar").disabled = true;
+  subirCon(`/api/proyectos/${encodeURIComponent(nombre)}/fish`, datos, "#fish-subida", "#fish-abortar", ok => {
+    fishSubiendo = false;
+    if (actual !== nombre) return;
+    if (ok) formulario.reset();
+    refrescar();
+  });
+};
+
+for (const accion of ["pausar", "reanudar", "cancelar"]) {
+  $("#fish-" + accion).onclick = async () => {
+    const nombre = actual;
+    const r = await fetch(`/api/proyectos/${encodeURIComponent(nombre)}/fish/${accion}`, {method:"POST"});
+    if (!r.ok) avisar(await detalle(r, "No se pudo cambiar el estado de la edición."));
+    if (actual === nombre) refrescar();
+  };
 }
 
 async function alternar(i) {

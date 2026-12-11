@@ -72,6 +72,8 @@ class Proyecto:
         self.dir = Path(carpeta)
         self._hilo: threading.Thread | None = None
         self._parar = threading.Event()
+        self.trabajo_fish = False
+        self.guardia = threading.Lock()
 
     @property
     def trabajando(self) -> bool:
@@ -84,6 +86,8 @@ class Proyecto:
     def detener(self) -> None:
         if self.trabajando:
             self._parar.set()
+            if self.trabajo_fish:
+                return
             self.guardar_estado(mensaje="Pausando… (termina el paso que está haciendo y se guarda)")
 
     def eliminar(self) -> None:
@@ -217,7 +221,7 @@ class Proyecto:
         return Elector(self.leer("entender/tomas.json")["tomas"], self.leer("entender/imagen.json", []),
                         self.leer("entender/diagnostico.json", {}), manual(), excluidos=excluidos)
 
-    def montar(self, solo: set[int] | None = None) -> None:
+    def montar(self, solo: set[int] | None = None, *, voz_externa=False, avance=None) -> None:
         self.guardar_estado(paso="montaje", mensaje="Armando el video…", progreso=0, montaje_pendiente=True)
         limp = self.leer("limpieza.json")
         excluidos = [x for x in limp["excluidos"] if not x.get("desmarcado")]
@@ -250,6 +254,10 @@ class Proyecto:
             voz = self.dir / "voz" / f"{f.id:03d}.wav"
             firma = {"global": firma_global, "voz": archivos.huella(voz), "texto": f.texto,
                      "fuentes": f.fuentes or [list(f.fuente)], "emocion": f.emocion}
+            registro_voz = self._registro(f"voz/{f.id:03d}.json")
+            voz_final = registro_voz if voz_externa else None
+            if voz_final:
+                firma["voz_final"] = voz_final
             if f.ancla is not None:
                 if f.ancla_voz and firma["voz"] != f.ancla_voz:
                     raise ValueError(f"La voz de la frase {f.id} cambió. Vuelve a confirmar su momento imprescindible.")
@@ -264,11 +272,14 @@ class Proyecto:
                 recalcular = True
                 montaje.montar_frase(f, voz, fuente, [], excluidos, limp["logo"], tam, self.dir / "trabajo", fondo,
                                      elector=elector, mapache=opciones["mostrar_mapache"], firma=firma,
-                                     limites=self._registro(f"voz/{f.id:03d}.json").get("limites"))
+                                     limites=registro_voz.get("limites"), voz_final=voz_final)
                 cache = self._registro(f"trabajo/{hecha.name}")
             partes.append(pieza)
             piezas.append((pieza, audio, round(cache["dur"] * montaje.FPS)))
-            self.guardar_estado(progreso=round(100 * (i + 1) / len(frases), 2))
+            progreso = round(100 * (i + 1) / len(frases), 2)
+            self.guardar_estado(progreso=progreso)
+            if avance:
+                avance(f"Montando frase {i + 1} de {len(frases)}…", progreso)
         self.revisar_parada()
         montaje.unir_resumen(piezas, self.dir / "resumen.mp4", self.revisar_parada)
         self.revisar()
@@ -296,14 +307,20 @@ class Proyecto:
         durs = [montaje.duracion_audio(p) for p in partes]
         anteriores = {tuple(l["frases"]): l for l in self.leer("lotes.json", [])}
         grupos = lotes.partir(durs)
+        firmas = [archivos.huella(p) for p in partes]
         datos, t = [], 0.0
         for n, g in enumerate(grupos, 1):
             ids = [frases[i].id for i in g]
             dur = sum(durs[i] for i in g)
             archivo = f"lote_{n:02d}.mp4"
             montaje.unir([partes[i] for i in g], self.dir / "trabajo" / archivo)
+            firma = {"piezas": [firmas[i] for i in g],
+                     "entrada": firmas[g[0] - 1] if g[0] else None,
+                     "salida": firmas[g[-1] + 1] if g[-1] + 1 < len(partes) else None}
             previo = anteriores.get(tuple(ids), {})
-            datos.append({"n": n, "frases": ids, "inicio": round(t, 2), "dur": round(dur, 2), "archivo": archivo,
+            if previo.get("firma") != firma:
+                previo = {}
+            datos.append({"n": n, "frases": ids, "inicio": round(t, 2), "dur": round(dur, 2), "archivo": archivo, "firma": firma,
                           "estado": previo.get("estado", "pendiente"), "comentario": previo.get("comentario", "")})
             t += dur
         self.escribir("lotes.json", datos)

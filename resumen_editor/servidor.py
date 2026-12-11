@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
-from . import archivos, laboratorio, proyecto as P
+from . import archivos, fish, laboratorio, proyecto as P
 from .config import RAIZ
 from .guion import validar_ancla
 from .turno import TURNO as _turno, turno
@@ -145,93 +145,102 @@ def estado(nombre: str):
                           and e.get("paso") not in ("lotes", "creado", "auditoria"))
     return {"estado": e, "trabajando": p.trabajando, "limpieza": p.leer("limpieza.json"), "guion": p.leer("guion.json"),
             "lotes": p.leer("lotes.json", []), "diagnostico": p.leer("entender/diagnostico.json"),
-            "pelicula": (mapa or {}).get("pelicula"), "revision": p.leer("revision.json")}
+            "pelicula": (mapa or {}).get("pelicula"), "revision": p.leer("revision.json"),
+            "fish": fish.datos(p), "trabajo_fish": p.trabajo_fish}
 
 
 @app.post("/api/proyectos/{nombre}/continuar")
 def continuar(nombre: str):
     p = _p(nombre)
-    p.guardar_estado(error=None, detenido=False)
-    p.correr_todo()
-    return {"ok": True}
+    with p.guardia:
+        if p.trabajando:
+            raise HTTPException(409, "El proyecto ya está trabajando.")
+        p.guardar_estado(error=None, detenido=False)
+        p.correr_todo()
+        return {"ok": True}
 
 
 @app.post("/api/proyectos/{nombre}/frases/{numero}")
 def editar_frase(nombre: str, numero: int, texto: str = Form(...), ancla: str | None = Form(None)):
     p = _p(nombre)
-    if p.trabajando or ((ex := _exportes.get(nombre)) and ex["hilo"].is_alive()):
-        raise HTTPException(409, "Pausa el trabajo antes de editar el guion.")
-    texto = texto.strip()
-    if not texto or len(texto) > 1200:
-        raise HTTPException(422, "Escribe entre 1 y 1200 caracteres para la frase.")
-    guion = p.leer("guion.json", {})
-    frase = next((f for f in guion.get("frases", []) if f["id"] == numero), None)
-    if frase is None:
-        raise HTTPException(404, "No se encontró esa frase.")
-    cambio_texto = texto != frase["texto"]
-    anterior = frase.get("ancla")
-    if ancla is not None:
-        try:
-            datos = json.loads(ancla)
-            nueva = None if datos is None else validar_ancla(datos)
-        except (json.JSONDecodeError, ValueError) as e:
-            raise HTTPException(422, "Revisa los segundos del momento imprescindible.") from e
-    else:
-        nueva = None if cambio_texto else anterior
-    marca_voz = frase.get("ancla_voz") if nueva is not None else None
-    if ancla is not None and nueva is not None:
-        voz = p.dir / f"voz/{numero:03d}.wav"
-        if cambio_texto or not voz.is_file():
-            raise HTTPException(409, "Genera la voz de esta frase antes de confirmar su momento imprescindible.")
-        marca_voz = archivos.huella(voz)
-    if cambio_texto or nueva != anterior or marca_voz != frase.get("ancla_voz"):
-        frase["texto"] = texto
-        if nueva is None:
-            frase.pop("ancla", None)
-            frase.pop("ancla_voz", None)
+    with p.guardia:
+        if p.trabajando or ((ex := _exportes.get(nombre)) and ex["hilo"].is_alive()):
+            raise HTTPException(409, "Pausa el trabajo antes de editar el guion.")
+        texto = texto.strip()
+        if not texto or len(texto) > 1200:
+            raise HTTPException(422, "Escribe entre 1 y 1200 caracteres para la frase.")
+        guion = p.leer("guion.json", {})
+        frase = next((f for f in guion.get("frases", []) if f["id"] == numero), None)
+        if frase is None:
+            raise HTTPException(404, "No se encontró esa frase.")
+        cambio_texto = texto != frase["texto"]
+        anterior = frase.get("ancla")
+        if ancla is not None:
+            try:
+                datos = json.loads(ancla)
+                nueva = None if datos is None else validar_ancla(datos)
+            except (json.JSONDecodeError, ValueError) as e:
+                raise HTTPException(422, "Revisa los segundos del momento imprescindible.") from e
         else:
-            frase["ancla"] = nueva
-            frase["ancla_voz"] = marca_voz
-        p.escribir("guion.json", guion)
-        mensaje = ("Al cambiar la frase, vuelve a comprobar su momento imprescindible. " if cambio_texto and anterior
-                   else "Guion actualizado. ")
-        p.guardar_estado(mensaje=mensaje + "Pulsa Reanudar para actualizar el montaje.",
-                         montaje_pendiente=True, detenido=True, error=None)
-    return {"ok": True}
+            nueva = None if cambio_texto else anterior
+        marca_voz = frase.get("ancla_voz") if nueva is not None else None
+        if ancla is not None and nueva is not None:
+            voz = p.dir / f"voz/{numero:03d}.wav"
+            if cambio_texto or not voz.is_file():
+                raise HTTPException(409, "Genera la voz de esta frase antes de confirmar su momento imprescindible.")
+            marca_voz = archivos.huella(voz)
+        if cambio_texto or nueva != anterior or marca_voz != frase.get("ancla_voz"):
+            frase["texto"] = texto
+            if nueva is None:
+                frase.pop("ancla", None)
+                frase.pop("ancla_voz", None)
+            else:
+                frase["ancla"] = nueva
+                frase["ancla_voz"] = marca_voz
+            p.escribir("guion.json", guion)
+            mensaje = ("Al cambiar la frase, vuelve a comprobar su momento imprescindible. " if cambio_texto and anterior
+                       else "Guion actualizado. ")
+            p.guardar_estado(mensaje=mensaje + "Pulsa Reanudar para actualizar el montaje.",
+                             montaje_pendiente=True, detenido=True, error=None)
+        return {"ok": True}
 
 
 @app.post("/api/proyectos/{nombre}/pausar")
 @app.post("/api/proyectos/{nombre}/detener")
 def detener(nombre: str):
-    _p(nombre).detener()
-    return {"ok": True}
+    p = _p(nombre)
+    with p.guardia:
+        p.detener()
+        return {"ok": True}
 
 
 @app.delete("/api/proyectos/{nombre}")
 def eliminar(nombre: str):
     p = _p(nombre)
-    try:
-        p.eliminar()
-    except RuntimeError as e:
-        raise HTTPException(409, str(e))
-    _abiertos.pop(nombre, None)
-    return {"ok": True}
+    with p.guardia:
+        try:
+            p.eliminar()
+        except RuntimeError as e:
+            raise HTTPException(409, str(e))
+        _abiertos.pop(nombre, None)
+        return {"ok": True}
 
 
 @app.post("/api/proyectos/{nombre}/excluido/{i}")
 def alternar_excluido(nombre: str, i: int):
     """Jhon desmarca (o vuelve a marcar) un tramo que la app creyó publicidad."""
     p = _p(nombre)
-    if p.trabajando:
-        raise HTTPException(409, "Pausa el montaje antes de cambiar los tramos excluidos.")
-    limp = p.leer("limpieza.json")
-    if not limp or not 0 <= i < len(limp["excluidos"]):
-        raise HTTPException(404, "Ese tramo excluido no existe.")
-    limp["excluidos"][i]["desmarcado"] = not limp["excluidos"][i].get("desmarcado", False)
-    p.escribir("limpieza.json", limp)
-    p.guardar_estado(mensaje="Cambiaste los tramos excluidos. Pulsa Reanudar para actualizar el montaje.",
-                     montaje_pendiente=True, detenido=True)
-    return limp
+    with p.guardia:
+        if p.trabajando:
+            raise HTTPException(409, "Pausa el montaje antes de cambiar los tramos excluidos.")
+        limp = p.leer("limpieza.json")
+        if not limp or not 0 <= i < len(limp["excluidos"]):
+            raise HTTPException(404, "Ese tramo excluido no existe.")
+        limp["excluidos"][i]["desmarcado"] = not limp["excluidos"][i].get("desmarcado", False)
+        p.escribir("limpieza.json", limp)
+        p.guardar_estado(mensaje="Cambiaste los tramos excluidos. Pulsa Reanudar para actualizar el montaje.",
+                         montaje_pendiente=True, detenido=True)
+        return limp
 
 
 @app.post("/api/proyectos/{nombre}/lotes/{n}")
@@ -243,23 +252,24 @@ def marcar(nombre: str, n: int, ok: bool = Form(...), comentario: str = Form("")
 @app.post("/api/proyectos/{nombre}/rehacer")
 def rehacer(nombre: str):
     p = _p(nombre)
+    with p.guardia:
 
-    if p.trabajando:
-        raise HTTPException(409, "El proyecto ya está trabajando")
-    p._parar.clear()
+        if p.trabajando:
+            raise HTTPException(409, "El proyecto ya está trabajando")
+        p._parar.clear()
 
-    def trabajo():
-        try:
-            with turno(revisar=p.revisar_parada,
-                       esperando=lambda: p.guardar_estado(mensaje="Esperando su turno: la IA está ocupada con otra tarea.")):
-                p.rehacer_marcados()
-        except P.Cancelado:
-            p.guardar_estado(mensaje="Detenido.", detenido=True)
-        except Exception as e:
-            p.guardar_estado(error=str(e))
-    p._hilo = threading.Thread(target=trabajo, daemon=True)
-    p._hilo.start()
-    return {"ok": True}
+        def trabajo():
+            try:
+                with turno(revisar=p.revisar_parada,
+                           esperando=lambda: p.guardar_estado(mensaje="Esperando su turno: la IA está ocupada con otra tarea.")):
+                    p.rehacer_marcados()
+            except P.Cancelado:
+                p.guardar_estado(mensaje="Detenido.", detenido=True)
+            except Exception as e:
+                p.guardar_estado(error=str(e))
+        p._hilo = threading.Thread(target=trabajo, daemon=True)
+        p._hilo.start()
+        return {"ok": True}
 
 
 _exportes: dict[str, dict] = {}
@@ -268,33 +278,34 @@ _exportes: dict[str, dict] = {}
 @app.post("/api/proyectos/{nombre}/exportar")
 def exportar(nombre: str, formato: str = Form("youtube"), partes: int = Form(1)):
     p = _p(nombre)
-    if formato not in {"youtube", "tiktok", "editable"}:
-        raise HTTPException(422, "El formato de exportación no es válido.")
-    if p.trabajando or p.estado().get("montaje_pendiente"):
-        raise HTTPException(409, "Termina de actualizar el montaje antes de exportar.")
-    ex = _exportes.get(nombre)
-    if ex and ex["hilo"].is_alive():
-        raise HTTPException(409, "Ya está exportando; espera o cancélalo.")
-    parar = threading.Event()
-    ex = {"parar": parar, "estado": {"mensaje": "Empezando a exportar…", "progreso": 0, "formato": formato,
-                                      "partes": max(1, min(6, partes))}}
+    with p.guardia:
+        if formato not in {"youtube", "tiktok", "editable"}:
+            raise HTTPException(422, "El formato de exportación no es válido.")
+        if p.trabajando or p.estado().get("montaje_pendiente"):
+            raise HTTPException(409, "Termina de actualizar el montaje antes de exportar.")
+        ex = _exportes.get(nombre)
+        if ex and ex["hilo"].is_alive():
+            raise HTTPException(409, "Ya está exportando; espera o cancélalo.")
+        parar = threading.Event()
+        ex = {"parar": parar, "estado": {"mensaje": "Empezando a exportar…", "progreso": 0, "formato": formato,
+                                          "partes": max(1, min(6, partes))}}
 
-    def aviso(m, pr):
-        ex["estado"].update(mensaje=m, progreso=round(pr, 2))
+        def aviso(m, pr):
+            ex["estado"].update(mensaje=m, progreso=round(pr, 2))
 
-    def trabajo():
-        try:
-            salidas = p.exportar(formato, ex["estado"]["partes"], aviso=aviso, parar=parar)
-            ex["estado"].update(mensaje="Listo", progreso=100, archivos=[str(x) for x in salidas],
-                                descargas=[x.relative_to(p.dir).as_posix() for x in salidas], error=None)
-        except P.Cancelado:
-            ex["estado"].update(mensaje="Exportación cancelada.", progreso=0, cancelado=True)
-        except Exception as e:
-            ex["estado"].update(error=f"No se pudo exportar: {e}", progreso=0)
-    ex["hilo"] = threading.Thread(target=trabajo, daemon=True)
-    _exportes[nombre] = ex
-    ex["hilo"].start()
-    return {"ok": True}
+        def trabajo():
+            try:
+                salidas = p.exportar(formato, ex["estado"]["partes"], aviso=aviso, parar=parar)
+                ex["estado"].update(mensaje="Listo", progreso=100, archivos=[str(x) for x in salidas],
+                                    descargas=[x.relative_to(p.dir).as_posix() for x in salidas], error=None)
+            except P.Cancelado:
+                ex["estado"].update(mensaje="Exportación cancelada.", progreso=0, cancelado=True)
+            except Exception as e:
+                ex["estado"].update(error=f"No se pudo exportar: {e}", progreso=0)
+        ex["hilo"] = threading.Thread(target=trabajo, daemon=True)
+        _exportes[nombre] = ex
+        ex["hilo"].start()
+        return {"ok": True}
 
 
 @app.get("/api/proyectos/{nombre}/exportar")
@@ -310,6 +321,65 @@ def cancelar_exportar(nombre: str):
     ex = _exportes.get(nombre)
     if ex:
         ex["parar"].set()
+    return {"ok": True}
+
+
+@app.get("/api/proyectos/{nombre}/fish/guion")
+def guion_fish(nombre: str):
+    try:
+        return fish.copiar(_p(nombre))
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from error
+
+
+@app.post("/api/proyectos/{nombre}/fish")
+def importar_fish(nombre: str, audio: UploadFile = File(...), guion: str = Form(...)):
+    p = _p(nombre)
+    with p.guardia:
+        if p.trabajando or ((ex := _exportes.get(nombre)) and ex["hilo"].is_alive()):
+            raise HTTPException(409, "Espera a que termine el trabajo del proyecto.")
+        try:
+            fish.importar(p, audio.file, audio.filename, guion)
+            fish.iniciar(p)
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
+    return {"ok": True}
+
+
+@app.post("/api/proyectos/{nombre}/fish/{accion}")
+def controlar_fish(nombre: str, accion: str):
+    p = _p(nombre)
+    with p.guardia:
+        if accion == "pausar" and p.trabajo_fish:
+            p.detener()
+        elif accion == "reanudar" and not p.trabajando:
+            try:
+                fish.iniciar(p)
+            except ValueError as error:
+                raise HTTPException(409, str(error)) from error
+        elif accion == "cancelar" and not p.trabajando:
+            e = p.leer(fish.ESTADO, {})
+            if e.get("pendiente"):
+                p.escribir(fish.ESTADO, dict(e, pendiente=None, estado="cancelada",
+                                           mensaje="Se descartó la grabación pendiente.", progreso=0))
+                shutil.rmtree(p.dir / fish.CARPETA / e["pendiente"], ignore_errors=True)
+        else:
+            raise HTTPException(409, "La acción no está disponible durante este trabajo.")
+    return {"ok": True}
+
+
+@app.post("/api/proyectos/{nombre}/fish/lotes/{n}")
+def marcar_fish(nombre: str, n: int, edicion: str = Form(...), ok: bool = Form(...),
+                comentario: str = Form("")):
+    p = _p(nombre)
+    with p.guardia:
+        e = p.leer(fish.ESTADO, {})
+        if p.trabajando or e.get("lista") != edicion:
+            raise HTTPException(409, "Actualiza la revisión de la voz final antes de marcar el lote.")
+        final = P.Proyecto(p.dir / fish.CARPETA / edicion)
+        if not any(l["n"] == n for l in final.leer("lotes.json", [])):
+            raise HTTPException(404, "Ese lote no existe en la voz final.")
+        final.marcar_lote(n, ok, comentario)
     return {"ok": True}
 
 
@@ -1137,6 +1207,7 @@ def _trabajos() -> dict:
             "estudio": _est["hilo"] is not None and _est["hilo"].is_alive(),
             "personaje": _pj["hilo"] is not None and _pj["hilo"].is_alive(),
             "proyectos": [n for n, p in _abiertos.items() if p.trabajando],
+            "proyectos_fish": [n for n, p in _abiertos.items() if p.trabajando and p.trabajo_fish],
             "exportando": [n for n, x in _exportes.items() if x["hilo"].is_alive()],
             "descarga": _descarga["hilo"] is not None and _descarga["hilo"].is_alive(),
             "importacion": _importacion["carpeta"] if _importacion_activa() else None}
@@ -1177,8 +1248,12 @@ def _reanudar_tras_actualizar() -> None:
         for n in t.get("proyectos") or []:
             if (P.PROYECTOS / n).is_dir():
                 pr = _p(n)
-                pr.guardar_estado(error=None, detenido=False)
-                pr.correr_todo()
+                if n in (t.get("proyectos_fish") or []):
+                    if pr.leer(fish.ESTADO, {}).get("pendiente"):
+                        fish.iniciar(pr)
+                else:
+                    pr.guardar_estado(error=None, detenido=False)
+                    pr.correr_todo()
         if t.get("referencia"):
             v = _video_de(t["referencia"])
             if v is not None:

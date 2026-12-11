@@ -12,7 +12,7 @@ from zipfile import ZipFile
 
 from fastapi.testclient import TestClient
 
-from resumen_editor import animacion, archivos, laboratorio, montaje, proyecto
+from resumen_editor import animacion, archivos, fish, laboratorio, montaje, proyecto
 from resumen_editor.cerebro.cortes import Elector
 from resumen_editor.cerebro import modelos
 from resumen_editor.guion import interpretar
@@ -46,6 +46,102 @@ class Editor(unittest.TestCase):
             active = patch.object(proyecto, name, value)
             active.start()
             self.addCleanup(active.stop)
+
+    def test_fish_dos_ritmos_mismo_guion_y_revision_independiente(self):
+        from resumen_editor.servidor import app
+
+        p = proyecto.Proyecto.crear(self.video)
+        p.escribir("guion.json", {"frases": [
+            {"id": 1, "texto": "Hola [pausa]", "fuente": [0, 3], "fuentes": [[0, 3]]},
+            {"id": 2, "texto": "Adiós", "fuente": [3, 6], "fuentes": [[3, 6]]},
+        ]})
+        p.escribir("entender/tomas.json", {"tomas": [
+            {"n": 1, "inicio": 0, "fin": 3}, {"n": 2, "inicio": 3, "fin": 6},
+        ]})
+        p.escribir("entender/diagnostico.json", {})
+        p.escribir("limpieza.json", {"logo": None, "excluidos": []})
+        proyecto.guardar_ajustes({"tamano": [160, 90]})
+        shutil.copyfile(self.video, p.dir / "resumen.mp4")
+        p.guardar_estado(paso="lotes")
+        p.escribir("lotes.json", [{"n": 1, "estado": "ok", "frases": [1, 2]}])
+        huella_original = archivos.huella(p.dir / "resumen.mp4")
+        api = f"/api/proyectos/{p.dir.name}"
+        montar_fish = fish.montar
+
+        def alineador(wav, frases, *, revisar, aviso):
+            revisar()
+            self.assertEqual([f["hablado"] for f in frases], ["Hola", "Adiós"])
+            with wave.open(str(wav), "rb") as grabacion:
+                dur = grabacion.getnframes() / grabacion.getframerate()
+            inicio = 0.85 if dur < 2.3 else 1.85
+            if dur > 3:
+                return [{"id": 1, "estado": "repetida"}]
+            return [
+                {"id": 1, "estado": "alineada", "inicio": 0.03, "fin": inicio - 0.1, "limites": [inicio - 0.1]},
+                {"id": 2, "estado": "alineada", "inicio": inicio, "fin": dur - 0.1, "limites": [dur - 0.1]},
+            ]
+
+        def montar_con_medicion(p, e, aviso):
+            montar_fish(p, e, aviso, alinear=alineador)
+
+        def grabar(cliente, firma, dur):
+            ruta = self.dir / "fish.wav"
+            ffmpeg("-f", "lavfi", "-i", f"sine=frequency=660:duration={dur}", ruta)
+            with ruta.open("rb") as archivo:
+                r = cliente.post(api + "/fish", files={"audio": ("prueba.wav", archivo, "audio/wav")},
+                                 data={"guion": firma})
+            self.assertEqual(r.status_code, 200, r.text)
+            from resumen_editor.servidor import _p
+            _p(p.dir.name)._hilo.join(timeout=35)
+            d = cliente.get(api).json()
+            self.assertFalse(d["trabajando"])
+            return d["fish"]
+
+        with (TestClient(app) as cliente, patch.object(fish, "montar", side_effect=montar_con_medicion),
+              patch.object(proyecto, "manual", return_value={}), patch.object(proyecto.Proyecto, "revisar"),
+              patch.object(proyecto.lotes, "aprender")):
+            guion = cliente.get(api + "/fish/guion").json()
+            self.assertEqual(guion["texto"], "Hola\n\nAdiós")
+            primera = grabar(cliente, guion["guion"], 2)
+            self.assertEqual(primera["estado"], "lista", primera)
+            editar = api + "/fish/lotes/1"
+            self.assertEqual(cliente.post(editar, data={"edicion": primera["lista"], "ok": True}).status_code, 200)
+            primero = proyecto.Proyecto(p.dir / primera["edicion"])
+            self.assertEqual(primero.leer("voz/001.json")["cuadros"], 24)
+            segunda = grabar(cliente, guion["guion"], 2.8)
+            self.assertEqual(segunda["estado"], "lista", segunda)
+            segundo = proyecto.Proyecto(p.dir / segunda["edicion"])
+            self.assertEqual(segundo.leer("voz/001.json")["cuadros"], 54)
+            archivos.verificar_av(segundo.dir / "resumen.mp4", 2.8)
+            self.assertEqual(segunda["lotes"][0]["estado"], "pendiente")
+            self.assertEqual(cliente.post(editar, data={"edicion": primera["lista"], "ok": True}).status_code, 409)
+            self.assertEqual(cliente.get(api + "/archivo/" + segunda["edicion"] + "/resumen.mp4").status_code, 200)
+            fallo = grabar(cliente, guion["guion"], 3.3)
+            self.assertIn("Frase 1 · se repite", fallo["mensaje"])
+            self.assertEqual(fallo["lista"], segunda["lista"])
+            self.assertEqual(p.leer("lotes.json")[0]["estado"], "ok")
+            self.assertEqual(archivos.huella(p.dir / "resumen.mp4"), huella_original)
+            self.assertEqual(cliente.post(api + "/fish/cancelar").status_code, 200)
+            self.assertIsNone(cliente.get(api).json()["fish"]["pendiente"])
+
+    def test_la_aprobacion_se_pierde_al_cambiar_el_empalme_del_lote(self):
+        p = proyecto.Proyecto.crear(self.video)
+        partes = [self.dir / f"{n}.mp4" for n in range(3)]
+        for pieza in partes:
+            shutil.copyfile(self.video, pieza)
+        frases = [interpretar(n, "Prueba", (0, 6), False)[0] for n in range(3)]
+        with (patch.object(proyecto.lotes, "partir", return_value=[[0], [1, 2]]),
+              patch.object(montaje, "unir")):
+            p.preparar_lotes(partes, frases)
+            lotes = p.leer("lotes.json")
+            lotes[0].update(estado="ok", comentario="Vi el empalme")
+            p.escribir("lotes.json", lotes)
+            p.preparar_lotes(partes, frases)
+            self.assertEqual(p.leer("lotes.json")[0]["estado"], "ok")
+            with partes[1].open("ab") as pieza:
+                pieza.write(b"contenido distinto")
+            p.preparar_lotes(partes, frases)
+            self.assertEqual(p.leer("lotes.json")[0]["estado"], "pendiente")
 
     def test_nombres_repetidos_y_originales(self):
         a, b = proyecto.Proyecto.crear(self.video), proyecto.Proyecto.crear(self.video)
