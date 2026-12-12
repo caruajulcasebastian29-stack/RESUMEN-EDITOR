@@ -95,10 +95,13 @@ def estado(p):
             aviso, plan = str(error), None
     pistas = {k: p.leer(f"{CARPETA}/{k}.json") for k in GANANCIAS}
     marca_video = (p.dir / "resumen.mp4").stat().st_mtime_ns if proyecto_listo else None
+    pista_original = _pista_original(p)
+    origen = pista_original.stat() if pista_original else None
+    marca_original = [str(pista_original.name), origen.st_size, origen.st_mtime_ns] if origen else None
     vigente = (resultado.get("marca_video") == marca_video and resultado.get("plan") == plan
-               and resultado.get("pistas") == pistas)
+               and resultado.get("pistas") == pistas and resultado.get("marca_original") == marca_original)
     return dict(listo=proyecto_listo, huella=huella, plan=plan, pistas=pistas,
-                resultado=resultado, aviso=aviso, vigente=vigente,
+                resultado=resultado, aviso=aviso, vigente=vigente, marca_original=marca_original,
                 labs=(p.dir / "paquete-labs.json").is_file())
 
 
@@ -417,7 +420,8 @@ def exportar(p, avisar, parar):
     plan = cfg["plan"] or {"version": 1, "huella": cfg["huella"], "eventos": []}
     video = p.dir / "resumen.mp4"
     marca_video = video.stat().st_mtime_ns
-    firma = {"version": 2, "video": archivos.huella(video), "guion": archivos.huella(p.dir / "guion.json"),
+    original = _pista_original(p)
+    firma = {"version": 3, "original": archivos.huella(original) if original else None, "video": archivos.huella(video), "guion": archivos.huella(p.dir / "guion.json"),
              "plan": plan, "pistas": {k: archivos.huella(ruta) for k in GANANCIAS
                                      if (ruta := p.dir / CARPETA / f"{k}.audio").is_file()}}
     revision_id = hashlib.sha256(json.dumps(firma, sort_keys=True).encode()).hexdigest()[:24]
@@ -435,11 +439,14 @@ def exportar(p, avisar, parar):
     avisar("Mezclando la narración con las otras pistas…", 85)
     mp4 = salida / "resumen-con-sonido.mp4"
     niveles = _mezclar(salida, video, mp4, parar)
+    original_actual = _pista_original(p)
     if (archivos.huella(video) != firma["video"] or archivos.huella(p.dir / "guion.json") != firma["guion"]
+            or (archivos.huella(original_actual) if original_actual else None) != firma["original"]
             or p.estado().get("montaje_pendiente")):
         raise ValueError("El montaje cambió durante la mezcla. Prepara el sonido otra vez.")
     partes = [mp4, *(salida / f"{k}.wav" for k in PISTAS)]
     p.escribir(f"{CARPETA}/resultado.json", {"archivos": [x.relative_to(p.dir).as_posix() for x in partes],
                                             "momentos": revision, "niveles": niveles, "huella_video": firma["video"],
-                                            "marca_video": marca_video, "plan": cfg["plan"], "pistas": cfg["pistas"]})
+                                            "marca_video": marca_video, "plan": cfg["plan"], "pistas": cfg["pistas"],
+                                            "marca_original": cfg["marca_original"]})
     return partes

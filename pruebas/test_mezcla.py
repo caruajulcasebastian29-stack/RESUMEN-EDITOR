@@ -106,6 +106,8 @@ class Mezcla(unittest.TestCase):
                 self.assertLess(energia(2.9, 3.2, 880), 10)
                 self.assertGreater(energia(1.8, 2.2, 440), 120)
                 self.assertLess(energia(1.8, 2.2, 330), 20)
+                (p.dir / "fondo.wav").unlink()
+                self.assertFalse(cliente.get(ruta + "/sonido").json()["vigente"])
 
     def test_sonido_se_mueve_al_recomponer_y_no_salta_a_otra_escena(self):
         plan = {"eventos": [
