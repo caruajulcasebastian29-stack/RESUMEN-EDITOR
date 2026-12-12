@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZIP_STORED, ZipFile
 
-from . import archivos
+from . import archivos, kdenlive, montaje
 from .guion import cargar
 from .montaje import FPS, _cuadros as montaje_cuadros
 
@@ -71,15 +71,17 @@ def _tiempo_srt(milisegundos):
     return f"{horas:02d}:{m:02d}:{s:02d},{ms:03d}"
 
 
-def exportar(p, avisar, parar):
+def exportar(p, avisar, parar, *, extras=None):
     titulo, frases = cargar(p.dir / "guion.json")
     final = p.dir / "resumen.mp4"
     if not frases or not final.is_file():
         raise ValueError("Termina el montaje antes de exportar el proyecto editable.")
     archivos.verificar_av(final)
-    wav = p.dir / "voz-definitiva.wav"
-    srt = p.dir / "subtitulos.srt"
-    destino = p.dir / "linea-de-tiempo.zip"
+    carpeta_edicion = extras["salida"] if extras else p.dir
+    carpeta_edicion.mkdir(exist_ok=True)
+    wav = carpeta_edicion / "voz-definitiva.wav"
+    srt = carpeta_edicion / "subtitulos.srt"
+    destino = carpeta_edicion / "linea-de-tiempo.zip"
     with TemporaryDirectory(dir=p.dir) as tmp:
         raiz = Path(tmp)
         medios = raiz / "medios"
@@ -102,7 +104,12 @@ def exportar(p, avisar, parar):
             muestras = round(cuadros * MUESTRAS / FPS)
             subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-i", str(pieza), "-map", "0:v:0",
                             "-c:v", "copy", "-an", str(medios / archivo)], check=True, capture_output=True)
-            subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-i", str(voz), "-map", "0:a:0",
+            fuente_locucion = voz
+            if extras and not extras.get("pistas"):
+                tratamiento = meta["firma"].get("voz_final")
+                fuente_locucion = montaje._audio_frase(frase, voz, cuadros * (44100 // FPS), raiz, None, [],
+                                                       voz_final=tratamiento)
+            subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-i", str(fuente_locucion), "-map", "0:a:0",
                             "-af", f"aresample={MUESTRAS},apad=whole_len={muestras},atrim=end_sample={muestras}",
                             "-ac", "1", "-c:a", "pcm_s16le", str(sonido)], check=True, capture_output=True)
             imagenes.extend(_planos_editables(frase, archivo, meta, cuadros))
@@ -118,24 +125,72 @@ def exportar(p, avisar, parar):
             cuadros_total += cuadros
             avisar("Preparando clips editables y voz…", (i + 1) / len(frases) * 80)
         locucion = medios / wav.name
-        archivos.concatenar_pcm(pistas_voz, locucion, frecuencia=MUESTRAS, canales=1, parar=parar)
+        cuatro = extras.get("pistas") if extras else None
+        if cuatro:
+            shutil.copyfile(cuatro["voz"], locucion)
+        else:
+            archivos.concatenar_pcm(pistas_voz, locucion, frecuencia=MUESTRAS, canales=1, parar=parar)
         if montaje_cuadros(final) != cuadros_total:
             raise ValueError("El MP4 y la línea editable no contienen la misma cantidad de cuadros. Reanuda el montaje.")
         if abs(archivos.duracion_pista(archivos.medios(locucion), "audio") - cuadros_total / FPS) > 0.03:
             raise ValueError("El WAV editable no cubre la línea de tiempo completa.")
         archivos.decodificar(locucion, "0:a:0")
         audio = _clip("Voz definitiva", f"medios/{wav.name}", cuadros_total, {})
-        pistas = _tipo("Stack.1", name="Pistas", children=[_pista("Voz", "Audio", [audio]),
-                       _pista("Imagen", "Video", imagenes)], source_range=None, metadata={}, effects=[], markers=[])
+        tracks = [_pista("Voz", "Audio", [audio])]
+        if cuatro:
+            for clave, nombre in (("original", "Audio original"), ("ambiente", "Ambiente"), ("musica", "Música")):
+                parar()
+                pista = medios / (clave + ".wav")
+                shutil.copyfile(cuatro[clave], pista)
+                tracks.append(_pista(nombre, "Audio", [_clip(nombre, f"medios/{pista.name}", cuadros_total, {})]))
+        tracks.append(_pista("Imagen", "Video", imagenes))
+        if extras:
+            for posicion in ("arriba", "abajo"):
+                clips, ultimo = [], 0
+                graficos = sorted((x for x in extras["capas"] if x["posicion"] == posicion),
+                                  key=lambda x: x["cuadro_inicio"])
+                for g in graficos:
+                    parar()
+                    a, b = g["cuadro_inicio"], g["cuadro_fin"]
+                    if a > ultimo:
+                        clips.append(_tipo("Gap.1", name="", source_range=_rango(0, a-ultimo),
+                                           metadata={}, effects=[], markers=[]))
+                    grafico = medios / g["archivo"].name
+                    shutil.copyfile(g["archivo"], grafico)
+                    clips.append(_clip(g["texto"], f"medios/{grafico.name}", b-a, {"tipo": g["tipo"]}))
+                    ultimo = b
+                if clips:
+                    tracks.append(_pista(f"Gráficos {posicion}", "Video", clips))
+        pistas = _tipo("Stack.1", name="Pistas", children=tracks, source_range=None, metadata={}, effects=[], markers=[])
         proyecto = _tipo("Timeline.1", name=titulo or "Resumen Editor", tracks=pistas, metadata={},
                          global_start_time=None)
         otio = raiz / "montaje.otio"
         otio.write_text(json.dumps(proyecto, ensure_ascii=False, indent=1), encoding="utf-8")
         texto_srt = "\n".join(subtitulos)
         (raiz / srt.name).write_text(texto_srt, encoding="utf-8")
+        if extras:
+            render = medios / "imagen-con-graficos.mp4"
+            subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-i", str(extras["mp4"]), "-map", "0:v:0",
+                            "-c:v", "copy", "-an", str(render)], check=True, capture_output=True)
+            if montaje_cuadros(render) != cuadros_total:
+                raise ValueError("La imagen con gráficos no conserva todos los cuadros de la edición.")
+            imagen_nativa, inicio = [], 0
+            for clip in imagenes:
+                n = clip["source_range"]["duration"]["value"]
+                imagen_nativa.append(_clip(clip["name"], f"medios/{render.name}", n, clip["metadata"],
+                                           inicio=inicio, total=cuadros_total))
+                inicio += n
+            # Kdenlive conserva los cortes de la línea y muestra el gráfico ya compuesto.
+            # El OTIO y los ASS mantienen cada tarjeta aparte.
+            audio_nativo = [t for t in tracks if t["kind"] == "Audio"]
+            kdenlive.escribir(raiz / "montaje.kdenlive", [*audio_nativo, _pista("Imagen", "Video", imagen_nativa)],
+                              extras["tamano"], FPS, cuadros_total)
+            shutil.copyfile(extras["ass"], raiz / "graficos.ass")
+            archivos.guardar_json(raiz / "graficos.json", extras["mapa"])
         with archivos.temporal(destino) as zip_temporal:
             with ZipFile(zip_temporal, "w", compression=ZIP_STORED) as archivo:
-                for ruta in [otio, raiz / srt.name, *sorted(medios.iterdir())]:
+                graficos = [raiz / "montaje.kdenlive", raiz / "graficos.ass", raiz / "graficos.json"] if extras else []
+                for ruta in [otio, raiz / srt.name, *graficos, *sorted(medios.iterdir())]:
                     parar()
                     archivo.write(ruta, ruta.relative_to(raiz).as_posix())
             parar()
@@ -143,4 +198,4 @@ def exportar(p, avisar, parar):
                 shutil.copyfile(locucion, wav_temporal)
                 srt_temporal.write_text(texto_srt, encoding="utf-8")
     avisar("Exportación comprobada", 100)
-    return [final, wav, destino, srt]
+    return [wav, destino, srt] if extras else [final, wav, destino, srt]

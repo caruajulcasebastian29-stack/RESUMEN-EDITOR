@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
-from . import ajuste_cortes, archivos, fish, laboratorio, proyecto as P
+from . import acabado, ajuste_cortes, archivos, fish, laboratorio, proyecto as P
 from .config import RAIZ
 from .guion import validar_ancla
 from .turno import TURNO as _turno, turno
@@ -277,10 +277,10 @@ _exportes: dict[str, dict] = {}
 
 
 @app.post("/api/proyectos/{nombre}/exportar")
-def exportar(nombre: str, formato: str = Form("youtube"), partes: int = Form(1)):
+def exportar(nombre: str, formato: str = Form("youtube"), partes: int = Form(1), grafico: str = Form("")):
     p = _p(nombre)
     with p.guardia:
-        if formato not in {"youtube", "tiktok", "editable"}:
+        if formato not in {"youtube", "tiktok", "editable", "acabado", "vista_grafico"}:
             raise HTTPException(422, "El formato de exportación no es válido.")
         if p.trabajando or p.estado().get("montaje_pendiente"):
             raise HTTPException(409, "Termina de actualizar el montaje antes de exportar.")
@@ -289,14 +289,21 @@ def exportar(nombre: str, formato: str = Form("youtube"), partes: int = Form(1))
             raise HTTPException(409, "Ya está exportando; espera o cancélalo.")
         parar = threading.Event()
         ex = {"parar": parar, "estado": {"mensaje": "Empezando a exportar…", "progreso": 0, "formato": formato,
-                                          "partes": max(1, min(6, partes))}}
+                                          "partes": max(1, min(6, partes)), "grafico": grafico if isinstance(grafico, str) else ""}}
 
         def aviso(m, pr):
             ex["estado"].update(mensaje=m, progreso=round(pr, 2))
 
         def trabajo():
             try:
-                salidas = p.exportar(formato, ex["estado"]["partes"], aviso=aviso, parar=parar)
+                if formato in {"acabado", "vista_grafico"}:
+                    def revisar():
+                        if parar.is_set():
+                            raise P.Cancelado()
+                    salidas = (acabado.vista(p, grafico, aviso, revisar) if formato == "vista_grafico"
+                               else acabado.exportar(p, aviso, revisar))
+                else:
+                    salidas = p.exportar(formato, ex["estado"]["partes"], aviso=aviso, parar=parar)
                 ex["estado"].update(mensaje="Listo", progreso=100, archivos=[str(x) for x in salidas],
                                     descargas=[x.relative_to(p.dir).as_posix() for x in salidas], error=None)
             except P.Cancelado:
@@ -507,6 +514,25 @@ def aplicar_corte(nombre: str, numero: int, datos: dict):
                     p.guardar_estado(error=str(error), detenido=True)
         p._hilo = threading.Thread(target=trabajo, daemon=True)
         p._hilo.start()
+    return {"ok": True}
+
+
+@app.get("/api/proyectos/{nombre}/acabado")
+def ver_acabado(nombre: str):
+    p = _p(nombre)
+    ex = _exportes.get(nombre)
+    return dict(acabado.estado(p), ocupado=p.trabajando or bool(ex and ex["hilo"].is_alive()))
+
+
+@app.post("/api/proyectos/{nombre}/acabado")
+def guardar_acabado(nombre: str, datos: dict):
+    p = _p(nombre)
+    with p.guardia:
+        _corte_disponible(p)
+        try:
+            p.escribir("acabado/mapa.json", acabado.validar(p, datos))
+        except (OSError, ValueError) as error:
+            raise HTTPException(422, str(error)) from error
     return {"ok": True}
 
 
@@ -1400,7 +1426,7 @@ def _reanudar_tras_actualizar() -> None:
             descargar_modelos()
         for n, opciones in (t.get("exportaciones") or {}).items():
             if (P.PROYECTOS / n).is_dir():
-                exportar(n, opciones["formato"], opciones["partes"])
+                exportar(n, opciones["formato"], opciones["partes"], opciones.get("grafico", ""))
         if t.get("importacion"):
             iniciar_importacion(t["importacion"])
         REANUDAR.unlink(missing_ok=True)
@@ -1472,7 +1498,7 @@ def cerrar_app():
         if _act["hilo"] and _act["hilo"].is_alive():
             raise HTTPException(409, "Espera a que termine la actualización.")
         t = _trabajos()
-        t["exportaciones"] = {n: {k: _exportes[n]["estado"][k] for k in ("formato", "partes")}
+        t["exportaciones"] = {n: {k: _exportes[n]["estado"][k] for k in ("formato", "partes", "grafico")}
                              for n in t["exportando"]}
         if _hay_trabajo(t):
             archivos.guardar_json(REANUDAR, t)

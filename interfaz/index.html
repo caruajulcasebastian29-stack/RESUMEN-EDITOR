@@ -357,6 +357,21 @@
       <p id="corte-estado" role="status"></p>
       <div id="corte-vista"></div>
     </div>
+    <div class="panel oculto" id="panel-acabado">
+      <h2>Gráficos y entrega</h2>
+      <p>Prueba las tarjetas antes de exportar. Los tiempos se cuentan desde el inicio de cada frase.</p>
+      <form id="acabado-form">
+        <div id="acabado-graficos"></div>
+        <div class="acciones">
+          <button type="button" id="acabado-agregar">Añadir gráfico</button>
+          <button type="button" id="acabado-guardar">Guardar gráficos</button>
+          <button type="submit" class="principal" id="acabado-exportar">Exportar MP4 y proyecto editable</button>
+        </div>
+      </form>
+      <p id="acabado-estado" role="status"></p>
+      <div id="acabado-video"></div>
+      <div id="acabado-entrega" class="acciones"></div>
+    </div>
   </section>
 </main>
 
@@ -769,8 +784,8 @@ function etiquetas(texto) {
 }
 
 async function abrir(nombre) {
-  actual = nombre; lotesPintados = ""; reiniciarCortes(); reiniciarFish(); mostrar("proyecto"); $("#titulo").textContent = nombre;
-  for (const id of ["panel-diagnostico", "panel-limpieza", "panel-guion", "panel-lotes", "panel-fish", "panel-cortes"]) $("#" + id).classList.add("oculto");
+  actual = nombre; lotesPintados = ""; reiniciarAcabado(); reiniciarCortes(); reiniciarFish(); mostrar("proyecto"); $("#titulo").textContent = nombre;
+  for (const id of ["panel-diagnostico", "panel-limpieza", "panel-guion", "panel-lotes", "panel-fish", "panel-cortes", "panel-acabado"]) $("#" + id).classList.add("oculto");
   $("#ruta-proyecto").replaceChildren();
   clearInterval(temporizador);
   await refrescar();
@@ -958,10 +973,12 @@ async function refrescar() {
   }
   if (e.paso === "lotes") await pintarCortes(nombre, d.guion, d.trabajando);
   else $("#panel-cortes").classList.add("oculto");
+  if (e.paso === "lotes") await pintarAcabado(nombre, d.guion);
+  else $("#panel-acabado").classList.add("oculto");
   if (nombre !== actual) return;
   const secciones = [["panel-estado", "Estado"], ["panel-diagnostico", "Diagnóstico"],
                       ["panel-limpieza", "Limpieza"], ["panel-guion", "Guion"], ["panel-lotes", "Lotes y exportación"],
-                      ["panel-fish", "Voz final"], ["panel-cortes", "Ajustar un corte"]];
+                      ["panel-fish", "Voz final"], ["panel-cortes", "Ajustar un corte"], ["panel-acabado", "Gráficos y entrega"]];
   const navegacion = secciones.filter(([id]) => !$("#" + id).classList.contains("oculto"));
   const ruta = $("#ruta-proyecto");
   const firmaRuta = JSON.stringify(navegacion);
@@ -1353,6 +1370,132 @@ $("#corte-form").onsubmit = e => {
 };
 $("#corte-aplicar").onclick = () => enviarCorte("aplicar", {revision:datosCorte?.vista?.revision});
 
+const TIPOS_GRAFICO = {titulo:"Título", personaje:"Personaje", tiempo:"Salto de tiempo", lugar:"Lugar"};
+let acabadoActual = null, acabadoFrases = [], acabadoSucio = false, firmaAcabado = "", firmaVistaAcabado = "";
+function reiniciarAcabado() {
+  acabadoActual = null; acabadoFrases = []; acabadoSucio = false;
+  firmaAcabado = ""; firmaVistaAcabado = "";
+  $("#acabado-graficos").replaceChildren();
+  $("#acabado-video").replaceChildren();
+  $("#acabado-entrega").replaceChildren();
+}
+function apiAcabado(nombre) { return `/api/proyectos/${encodeURIComponent(nombre)}/acabado`; }
+function urlArchivoAcabado(nombre, ruta) {
+  return `/api/proyectos/${encodeURIComponent(nombre)}/archivo/${ruta.split("/").map(encodeURIComponent).join("/")}`;
+}
+
+function agregarGrafico(g = {}) {
+  const bloque = document.createElement("fieldset");
+  bloque.dataset.id = g.id || crypto.randomUUID();
+  bloque.dataset.motivo = g.motivo || "";
+  const controles = document.createElement("div");
+  controles.className = "acciones";
+  const campo = (id, etiqueta, valor, opciones) => {
+    const label = document.createElement("label");
+    const input = document.createElement(opciones ? "select" : "input");
+    input.dataset.campo = id;
+    input.setAttribute("aria-label", etiqueta);
+    if (opciones) for (const [k,v] of opciones) input.append(new Option(v, k));
+    input.value = valor;
+    label.append(etiqueta + " ", input);
+    controles.append(label);
+    return input;
+  };
+  campo("frase_id", "Frase", g.frase_id ?? acabadoFrases[0]?.id,
+        acabadoFrases.map(f => [f.id, `${f.id} · ${f.texto.slice(0,65)}`]));
+  campo("tipo", "Tipo de gráfico", g.tipo || "personaje", Object.entries(TIPOS_GRAFICO));
+  campo("posicion", "Posición", g.posicion || "abajo", [["arriba","Arriba"],["abajo","Abajo"]]);
+  campo("estado", "Decisión", g.estado || "por_confirmar",
+        [["por_confirmar","Por confirmar"],["usar","Usar"],["omitir","Omitir"]]);
+  const texto = campo("texto", "Texto del gráfico", g.texto || "");
+  texto.required = true; texto.maxLength = 110;
+  for (const [id, etiqueta] of [["inicio","Desde (s)"],["fin","Hasta (s)"]]) {
+    const valor = g[id] ?? "";
+    const entrada = campo(id, etiqueta, valor);
+    entrada.type = "number"; entrada.min = "0"; entrada.step = ".001"; entrada.required = true;
+    entrada.value = valor;
+  }
+  const vista = document.createElement("button");
+  vista.type = "button"; vista.textContent = "Ver este gráfico"; vista.dataset.vistaGrafico = "";
+  vista.onclick = async () => {
+    if ($("#acabado-form").reportValidity() && await guardarAcabado()) await exportar("vista_grafico", bloque.dataset.id);
+  };
+  const quitar = document.createElement("button");
+  quitar.type = "button"; quitar.textContent = "Quitar gráfico";
+  quitar.onclick = () => { bloque.remove(); acabadoSucio = true; };
+  controles.append(vista, quitar);
+  bloque.append(controles);
+  if (g.motivo) {
+    const motivo = document.createElement("p");
+    motivo.textContent = g.motivo;
+    bloque.append(motivo);
+  }
+  $("#acabado-graficos").append(bloque);
+}
+
+async function pintarAcabado(nombre, guion) {
+  const d = await api(apiAcabado(nombre));
+  if (actual !== nombre || !d.listo || !guion?.frases?.length) return;
+  acabadoActual = d; acabadoFrases = guion.frases;
+  $("#panel-acabado").classList.remove("oculto");
+  const firma = JSON.stringify(d.mapa);
+  if (firmaAcabado !== firma && !acabadoSucio) {
+    firmaAcabado = firma;
+    $("#acabado-graficos").replaceChildren();
+    for (const g of d.mapa.graficos) agregarGrafico(g);
+  }
+  for (const b of $("#acabado-form").querySelectorAll("button")) b.disabled = d.ocupado;
+  $("#acabado-estado").textContent = d.aviso || (!acabadoSucio && d.entrega?.archivos
+    ? (!d.vigente ? "La entrega visible corresponde a los gráficos anteriores."
+      : d.entrega.pistas === 4 ? "Proyecto editable con cuatro pistas." : "Proyecto editable con pista de voz.")
+    : "");
+  const vista = d.vista?.archivo && JSON.stringify(d.vista.mapa) === firma ? d.vista : null;
+  const firmaVista = JSON.stringify([vista?.id, vista?.revision, d.entrega?.archivos]);
+  if (firmaVista === firmaVistaAcabado) return;
+  firmaVistaAcabado = firmaVista;
+  $("#acabado-video").replaceChildren();
+  $("#acabado-entrega").replaceChildren();
+  if (vista) {
+    const video = document.createElement("video");
+    video.controls = true; video.preload = "metadata"; video.style.width = "100%";
+    video.src = urlArchivoAcabado(nombre, vista.archivo) + "?v=" + encodeURIComponent(vista.revision || "");
+    $("#acabado-video").append(video);
+  }
+  for (const [i, ruta] of (d.entrega?.archivos || []).entries()) {
+    const enlace = document.createElement("a");
+    enlace.href = urlArchivoAcabado(nombre, ruta);
+    enlace.download = ruta.split("/").at(-1);
+    enlace.textContent = ["Descargar MP4 final","Descargar voz","Descargar proyecto editable","Descargar subtítulos"][i];
+    $("#acabado-entrega").append(enlace);
+  }
+}
+async function guardarAcabado() {
+  const nombre = actual;
+  const graficos = [...$("#acabado-graficos").children].map(bloque => {
+    const item = {id:bloque.dataset.id, motivo:bloque.dataset.motivo};
+    for (const input of bloque.querySelectorAll("[data-campo]")) {
+      const campo = input.dataset.campo;
+      item[campo] = campo === "frase_id" || input.type === "number" ? Number(input.value) : input.value;
+    }
+    return item;
+  });
+  const r = await fetch(apiAcabado(nombre), {method:"POST", headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({version:1, huella_guion:acabadoActual.mapa.huella_guion, graficos})});
+  if (!r.ok) { avisar(await detalle(r, "No se pudieron guardar los gráficos.")); return false; }
+  if (nombre !== actual) return false;
+  acabadoSucio = false;
+  return true;
+}
+$("#acabado-form").oninput = () => { acabadoSucio = true; };
+$("#acabado-agregar").onclick = () => { agregarGrafico(); acabadoSucio = true; };
+$("#acabado-guardar").onclick = async () => {
+  if ($("#acabado-form").reportValidity() && await guardarAcabado()) await refrescar();
+};
+$("#acabado-form").onsubmit = async e => {
+  e.preventDefault();
+  if (await guardarAcabado()) await exportar("acabado");
+};
+
 async function alternar(i) {
   const r = await fetch(`/api/proyectos/${encodeURIComponent(actual)}/excluido/${i}`, {method:"POST"});
   if (!r.ok) { avisar(await detalle(r, "No se pudo guardar el corte.")); return; }
@@ -1365,8 +1508,9 @@ async function marcar(n, ok) {
   refrescar();
 }
 let tempExp = null;
-async function exportar(formato) {
+async function exportar(formato, grafico) {
   const datos = new FormData(); datos.append("formato", formato); datos.append("partes", formato==="tiktok" ? $("#partes").value : 1);
+  if (grafico) datos.append("grafico", grafico);
   const r = await fetch(`/api/proyectos/${encodeURIComponent(actual)}/exportar`, {method:"POST", body:datos});
   if (!r.ok) { avisar(await detalle(r, "No se pudo exportar")); return; }
   vigilarExportar();
