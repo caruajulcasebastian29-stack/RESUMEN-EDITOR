@@ -18,7 +18,8 @@ Tres tratamientos:
                       mapache con [gesto: …], sin pasarse de las apariciones por minuto.
 
 Nada se aplica solo: todo va «por_confirmar» con su motivo y su evidencia. Si la evidencia no alcanza, se dice
-(`evidencia_insuficiente: true`) y no se propone marca. El formato está en docs/23-contrato-momentos-clave.md.
+(`evidencia_insuficiente: true`) y no se propone marca. El formato está en docs/24-contrato-momentos-clave.md;
+lo que lee el editor, en docs/23-cortes-por-frase.md (entender/cortes-propuestos.json).
 """
 from __future__ import annotations
 
@@ -75,6 +76,9 @@ FIGURADO = re.compile(r"agarr\w* (una |un |mucha |mas )?(\w+ )?(confianza|carino
                       r"corr\w* (el|un) (riesgo|rumor)|mat\w* (el|de) (tiempo|risa|aburrimiento|hambre)|"
                       r"explot\w* de (risa|rabia|celos)|cae (bien|mal|gordo)|cay\w* (bien|mal|gordo|en cuenta)|"
                       r"tom\w* (la|una) decision|se muere de|lanz\w* (una|un) (indirecta|mirada|pregunta)")
+# la acción no ocurre (o no se sabe si ocurre): no se marca
+NIEGA = re.compile(r"\b(no|nunca|jamas|ni|sin|casi|intenta|intento|trata de|trato de|quiere|queria|piensa|pensaba|"
+                   r"iba a|va a|a punto de|si|evita|evito|se niega a|deja de|dejo de)\b")
 VACIAS = set("""a al algo ante antes aqui asi aun bien cada como con contra cual cuando de del desde donde dos
 el ella ellas ellos en entre era eran es esa ese eso esta este esto estaba fue fueron ha habia hace hacia
 hasta la las le les lo los luego mas me mi mientras muy nada ni no nos o otra otro para pero poco por porque
@@ -178,10 +182,23 @@ def _tomas_en(tomas: list[dict], vistas: dict, tramos) -> list[dict]:
     return salida
 
 
-def _revela(t: dict, hechos: list[dict], dur: float) -> bool:
-    if dur and t["inicio"] >= dur * 0.75:
-        return True
-    return any(h.get("importancia", 0) >= 5 and h["inicio"] <= t["inicio"] < h["fin"] for h in hechos)
+def _protegido(hechos: list[dict], dur: float) -> list[tuple[float, float]]:
+    """Tramos que el gancho no puede mostrar: los hechos con importancia 5 y el último cuarto."""
+    salida = [(float(h["inicio"]), float(h["fin"])) for h in hechos if h.get("importancia", 0) >= 5]
+    if dur:
+        salida.append((dur * 0.75, dur))
+    return salida
+
+
+def _sin_protegido(t: dict, protegido: list[tuple[float, float]], minimo: float = 0.4) -> dict | None:
+    """La parte de la toma que queda ANTES de cualquier tramo protegido que toque; None si no alcanza."""
+    fin = t["fin"]
+    for a, b in protegido:
+        if a < fin and b > t["inicio"]:
+            fin = min(fin, a)
+    if fin - t["inicio"] < minimo:
+        return None
+    return {**t, "fin": fin} if fin < t["fin"] else t
 
 
 def _puntaje(t: dict, contenido: set[str], aspecto: set[str], pistas: set[str], sonidos_ok: set[str],
@@ -218,6 +235,7 @@ def proponer(frases: list[dict], tomas: list[dict], vistas: list[dict], mapa: di
     hechos = sorted((mapa or {}).get("hechos", []), key=lambda h: h["inicio"])
     eventos = (sonidos or {}).get("eventos", [])
     dur_p = dur_pelicula or (tomas[-1]["fin"] if tomas else 0.0)
+    protegido = _protegido(hechos, dur_p)
     salida, remates = [], []
     usadas: set[int] = set()
     for f in frases:
@@ -228,10 +246,15 @@ def proponer(frases: list[dict], tomas: list[dict], vistas: list[dict], mapa: di
         item = {"id": f["id"], "tratamiento": None, "estado": "por_confirmar", "evidencia_insuficiente": False}
         candidatas = _tomas_en(tomas, por_n, tramos)
         if gancho:
-            fuera = [t for t in candidatas if _revela(t, hechos, dur_p)]
-            candidatas = [t for t in candidatas if t not in fuera]
+            # se comprueba todo el tramo de la toma, no solo su inicio: si muestra la revelación al final, se
+            # conserva la parte anterior si alcanza; si no, se descarta
+            quedan, fuera = [], []
+            for t in candidatas:
+                r = _sin_protegido(t, protegido)
+                (quedan if r is not None else fuera).append(r if r is not None else t)
+            candidatas = quedan
             if fuera:
-                item["descartadas"] = [{"toma": t["n"], "motivo": "Está en el gancho y viene de un momento clave o "
+                item["descartadas"] = [{"toma": t["n"], "motivo": "Está en el gancho y muestra un momento clave o "
                                                                   "del final: adelantaría la revelación."} for t in fuera]
         verbo = _verbo(texto)
         if verbo:
@@ -251,25 +274,46 @@ def proponer(frases: list[dict], tomas: list[dict], vistas: list[dict], mapa: di
                 if instante is None:
                     instante = mov
                 conf = _confianza(ev, mov)
-                voz = _inicio_palabra(texto, k_txt, dur_voz, f.get("tiempos"))
+                tiempos = f.get("tiempos")
+                medida = bool(tiempos) and len(tiempos) == len(texto.split())  # una lista incompleta no vale
+                voz = _inicio_palabra(texto, k_txt, dur_voz, tiempos if medida else None)
                 # sin una pista propia de la acción (imagen o sonido) las palabras sueltas no bastan
                 # para marcar el instante: «agarrándole confianza» no es agarrar a alguien
                 if trato == "accion" and not (ev["pistas_imagen"] or ev["sonido"]):
                     conf = "baja"
+                avisos = []
+                # «Ana no abre la puerta», «intenta abrirla», «si la abre…»: la acción no ocurre o no se sabe
+                antes = " ".join(_palabras(texto)[max(0, k - 4):k])
+                if NIEGA.search(antes):
+                    conf = "baja"
+                    avisos.append("La frase niega o condiciona la acción: no se marca.")
+                # quién la hace: si la frase nombra a un personaje y la toma no muestra a nadie que se le parezca,
+                # puerta + ruido son un candidato, no una prueba de que fue él o ella
+                elif aspecto and not ev["aspecto"] and conf != "baja":
+                    conf = "media"
+                    avisos.append("La toma no muestra a alguien con el aspecto del personaje que nombra la frase: "
+                                  "comprobar quién hace la acción.")
                 item.update(tratamiento=trato, palabra=palabra, confianza=conf, evidencia_insuficiente=conf == "baja",
                             toma={"n": t["n"], "inicio": round(t["inicio"], 2), "fin": round(t["fin"], 2),
                                   "descripcion": (t["vista"].get("descripcion") or "")[:160]},
-                            evidencia={**ev, "movimiento": mov, "voz_estimada": not f.get("tiempos")})
+                            evidencia={**ev, "movimiento": mov, "voz_estimada": not medida})
                 razon = ", ".join(ev["pistas_imagen"] or ev["coincide"] or ev["aspecto"])
                 if trato == "accion":
                     centro = instante if instante is not None else t["inicio"] + (t["fin"] - t["inicio"]) * 0.35
-                    ini = max(t["inicio"], centro - ANTES_S)
+                    # el INSTANTE (el golpe) cae justo con el verbo; el intervalo protegido empieza un poco antes,
+                    # así que su `voz` va adelantada lo mismo (sin pasar del inicio de la voz)
+                    previo = min(ANTES_S, centro - t["inicio"], voz)
+                    ini = centro - previo
                     fin = min(t["fin"], max(centro + DESPUES_S, ini + 0.4))
+                    voz_ini = round(voz - previo, 2)
                     # cortes.Elector._elegir_ancla exige hoy que toda la frase salga de una sola toma
-                    desde = ini - voz
+                    desde = ini - voz_ini
+                    fin = min(fin, desde + dur_voz)  # la acción protegida no puede pasar del final de la voz
                     cabe = t["inicio"] - 1e-6 <= desde and desde + dur_voz <= t["fin"] + 1e-6
-                    item.update(ancla=None if conf == "baja" else {"inicio": round(ini, 2), "fin": round(fin, 2),
-                                                                     "voz": voz},
+                    item.update(instante={"pelicula": round(centro, 2), "voz": voz,
+                                          "medido": instante is not None},
+                                ancla=None if conf == "baja" else {"inicio": round(ini, 2), "fin": round(fin, 2),
+                                                                     "voz": voz_ini},
                                 cabe_en_una_toma=cabe,
                                 motivo=f"La voz dice «{palabra}» a los {voz:.1f} s y la toma {t['n']} lo muestra"
                                        + (f" ({razon})" if razon else "")
@@ -277,9 +321,9 @@ def proponer(frases: list[dict], tomas: list[dict], vistas: list[dict], mapa: di
                                           f"{ev['sonido']['inicio']:.1f} s" if ev["sonido"] else "")
                                        + ". La acción entra justo con el verbo.")
                     if not cabe and conf != "baja":
-                        item["aviso"] = ("Con la marca, toda la frase tiene que salir de esta toma y no cabe: hace "
-                                         "falta que el montaje permita otras tomas antes y después de la marca, o "
-                                         "dividir la frase justo antes del verbo.")
+                        avisos.append("Con la marca, toda la frase tiene que salir de esta toma y no cabe: hace falta "
+                                      "que el montaje permita otras tomas antes y después de la marca, o dividir la "
+                                      "frase justo antes del verbo.")
                 else:
                     aguantar = min(t["fin"] - t["inicio"], AGUANTAR_S[1])
                     item.update(aguantar_s=round(aguantar, 2), colocar="al_final_de_la_frase",
@@ -288,8 +332,11 @@ def proponer(frases: list[dict], tomas: list[dict], vistas: list[dict], mapa: di
                                        + ". Se entiende si se le da tiempo: aguantarla al final de la frase en vez "
                                          "de cortar enseguida.")
                     if aguantar < AGUANTAR_S[0]:
-                        item["aviso"] = f"La toma solo dura {aguantar:.1f} s: no alcanza para aguantar la reacción."
-                usadas.add(t["n"])
+                        avisos.append(f"La toma solo dura {aguantar:.1f} s: no alcanza para aguantar la reacción.")
+                if avisos:
+                    item["aviso"] = " ".join(avisos)
+                if not item["evidencia_insuficiente"]:
+                    usadas.add(t["n"])
             else:
                 item.update(tratamiento=trato, palabra=palabra, confianza="baja", evidencia_insuficiente=True,
                             motivo="Ninguna toma del tramo de evidencia muestra eso según su descripción: revisarlo "
@@ -301,6 +348,13 @@ def proponer(frases: list[dict], tomas: list[dict], vistas: list[dict], mapa: di
                         motivo="Es un comentario del narrador, no un hecho de la película: lo remata el mapache en "
                                "plano completo al final de la frase.")
             remates.append(item)
+        if item["tratamiento"] in ("accion", "aguantar_reaccion") and not item["evidencia_insuficiente"]:
+            corte = _corte(item, dur_voz, tramos, protegido if gancho else [])
+            if corte:
+                item["corte"] = corte
+            else:
+                item["aviso"] = (item.get("aviso", "") + " No hay imagen continua dentro de la evidencia para toda "
+                                 "la frase alrededor de este momento: el editor no recibe propuesta.").strip()
         if item["tratamiento"]:
             salida.append(item)
     # el mapache no puede aparecer a cada rato
@@ -316,9 +370,46 @@ def proponer(frases: list[dict], tomas: list[dict], vistas: list[dict], mapa: di
     return {"version": VERSION, "frases": salida, "resumen": resumen}
 
 
+# ---------------------------------------------------------------- formato del editor (PR #11)
+def _corte(item: dict, dur_voz: float, tramos, protegido) -> list[float] | None:
+    """Tramo [inicio, fin] para entender/cortes-propuestos.json: imagen continua que cubre toda la voz.
+    Acción: el intervalo protegido cae en su `voz`. Reacción: la cara ocupa los últimos `aguantar_s`."""
+    if item["tratamiento"] == "accion":
+        if not item.get("ancla"):
+            return None
+        inicio = item["ancla"]["inicio"] - item["ancla"]["voz"]
+    else:
+        fin_cara = item["toma"]["inicio"] + item["aguantar_s"]
+        inicio = fin_cara - dur_voz
+    fin = inicio + dur_voz
+    if inicio < 0 or not any(a - 1e-6 <= inicio and fin <= b + 1e-6 for a, b in tramos):
+        return None
+    if any(a < fin and b > inicio for a, b in protegido):
+        return None
+    return [round(inicio, 2), round(fin, 2)]
+
+
+def a_cortes(datos: dict, huella_guion: str) -> dict:
+    """Las propuestas visuales en el formato que lee el editor (docs/23-cortes-por-frase.md, PR #11). El remate
+    del mapache y la marca de voz van solo en momentos_clave.json hasta que la vista previa sepa mostrarlos."""
+    propuestas = []
+    for x in datos["frases"]:
+        if not x.get("corte") or x["estado"] != "por_confirmar":
+            continue
+        e = {"id": f"{x['tratamiento']}-{x['id']}", "frase_id": x["id"], "inicio": x["corte"][0],
+             "fin": x["corte"][1], "motivo": x["motivo"] + (" " + x["aviso"] if x.get("aviso") else ""),
+             "tratamiento": x["tratamiento"], "confianza": x["confianza"]}
+        if x.get("ancla"):
+            e["ancla_sugerida"] = x["ancla"]
+        propuestas.append(e)
+    return {"version": 1, "huella_guion": huella_guion, "propuestas": propuestas}
+
+
 # ---------------------------------------------------------------- proyecto
 def para_proyecto(carpeta: Path) -> dict:
-    """Arma y guarda momentos_clave.json para un proyecto con guion y análisis."""
+    """Arma y guarda momentos_clave.json (informe completo) y entender/cortes-propuestos.json (lo que lee el editor).
+    Solo pasa la duración de cada voz: los tiempos por palabra se pasan a proponer() cuando estén verificados
+    contra la grabación final; mientras tanto el instante del verbo va marcado como estimado."""
     from .. import guion as guion_mod
     from ..archivos import guardar_json
     carpeta = Path(carpeta)
@@ -344,4 +435,6 @@ def para_proyecto(carpeta: Path) -> dict:
     datos = proponer(frases, tomas, leer(ent / "imagen.json") or [], leer(ent / "mapa.json"),
                      leer(ent / "sonidos.json"), carpeta / "origen.mp4")
     guardar_json(carpeta / "momentos_clave.json", datos)
+    from ..archivos import huella
+    guardar_json(ent / "cortes-propuestos.json", a_cortes(datos, huella(carpeta / "guion.json")))
     return datos
