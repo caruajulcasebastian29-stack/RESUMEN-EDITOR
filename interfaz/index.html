@@ -292,6 +292,34 @@
       <p>Acorta o corrige una frase si su voz excede el material disponible.</p>
       <div id="guion"></div>
     </div>
+    <div class="panel oculto" id="panel-sonido">
+      <h2>Sonido del montaje</h2>
+      <p>Elige cuándo conservar el sonido de la película y dónde usar música o ambiente. La mezcla baja el fondo mientras habla el mapache.</p>
+      <p id="sonido-origen"></p>
+      <div class="acciones">
+        <button id="sonido-huella" type="button">Copiar huella de la película</button>
+        <label>Importar mapa <input id="sonido-json" type="file" accept=".json"></label>
+      </div>
+      <div id="sonido-pistas" class="acciones">
+        <label>Audio original <input id="sonido-original" type="file" accept="audio/*"></label>
+        <label>Ambiente <input id="sonido-ambiente" type="file" accept="audio/*"></label>
+        <label>Música <input id="sonido-musica" type="file" accept="audio/*"></label>
+      </div>
+      <div class="barra oculto" id="sonido-subida"><i></i></div>
+      <button id="sonido-cancelar-subida" type="button" class="oculto">Cancelar subida</button>
+      <p id="sonido-archivos"></p>
+      <form id="sonido-form">
+        <div id="sonido-momentos"></div>
+        <div class="acciones">
+          <button id="sonido-agregar" type="button">Añadir momento</button>
+          <button id="sonido-guardar" type="button">Guardar momentos</button>
+          <button id="sonido-mezclar" type="submit" class="principal">Preparar vista previa y pistas</button>
+          <button id="sonido-pausar" type="button" class="oculto">Detener mezcla</button>
+        </div>
+      </form>
+      <p id="sonido-estado" role="status"></p>
+      <div id="sonido-resultado"></div>
+    </div>
   </section>
 </main>
 
@@ -704,8 +732,8 @@ function etiquetas(texto) {
 }
 
 async function abrir(nombre) {
-  actual = nombre; lotesPintados = ""; mostrar("proyecto"); $("#titulo").textContent = nombre;
-  for (const id of ["panel-diagnostico", "panel-limpieza", "panel-guion", "panel-lotes"]) $("#" + id).classList.add("oculto");
+  actual = nombre; lotesPintados = ""; reiniciarSonido(); mostrar("proyecto"); $("#titulo").textContent = nombre;
+  for (const id of ["panel-diagnostico", "panel-limpieza", "panel-guion", "panel-lotes", "panel-sonido"]) $("#" + id).classList.add("oculto");
   $("#ruta-proyecto").replaceChildren();
   clearInterval(temporizador);
   await refrescar();
@@ -890,8 +918,11 @@ async function refrescar() {
         </div>`).join("");
     }
   }
+  if (e.paso === "lotes") await pintarSonido(nombre);
+  else $("#panel-sonido").classList.add("oculto");
+  if (nombre !== actual) return;
   const secciones = [["panel-estado", "Estado"], ["panel-diagnostico", "Diagnóstico"],
-                      ["panel-limpieza", "Limpieza"], ["panel-guion", "Guion"], ["panel-lotes", "Lotes y exportación"]];
+                      ["panel-limpieza", "Limpieza"], ["panel-guion", "Guion"], ["panel-lotes", "Lotes y exportación"], ["panel-sonido", "Sonido"]];
   const navegacion = secciones.filter(([id]) => !$("#" + id).classList.contains("oculto"));
   const ruta = $("#ruta-proyecto");
   const firmaRuta = JSON.stringify(navegacion);
@@ -904,6 +935,199 @@ async function refrescar() {
       return enlace;
     }));
   }
+}
+
+const NOMBRE_SONIDO = {original:"Audio original", ambiente:"Ambiente", musica:"Música", pausa:"Pausa de fondo"};
+let sonido = null, claveSonido = "", firmaResultadoSonido = "", sonidoSucio = false, sonidoSubiendo = false;
+function reiniciarSonido() {
+  sonido = null; claveSonido = ""; firmaResultadoSonido = ""; sonidoSucio = false;
+  $("#sonido-momentos").replaceChildren();
+  $("#sonido-resultado").replaceChildren();
+}
+function apiSonido(nombre) { return `/api/proyectos/${encodeURIComponent(nombre)}/sonido`; }
+
+function agregarSonido(datos = {}) {
+  const fila = document.createElement("fieldset");
+  const id = datos.id || ("momento-" + Date.now() + "-" + $("#sonido-momentos").childElementCount);
+  fila.dataset.id = id;
+  if (datos.tipo) fila.dataset.tipo = datos.tipo;
+  const titulo = document.createElement("legend");
+  titulo.textContent = "Momento en la película";
+  fila.append(titulo);
+  const opcion = (nombre, etiqueta, valores, seleccionado) => {
+    const label = document.createElement("label");
+    const select = document.createElement("select");
+    select.setAttribute("aria-label", etiqueta);
+    select.dataset.campo = nombre;
+    for (const [valor, texto] of Object.entries(valores)) select.append(new Option(texto, valor));
+    select.value = seleccionado;
+    label.append(etiqueta + " ", select);
+    fila.append(label, " ");
+  };
+  opcion("pista", "Pista", NOMBRE_SONIDO, datos.pista || "original");
+  opcion("estado", "Decisión", {por_confirmar:"Por confirmar", usar:"Usar", omitir:"Omitir"},
+         datos.estado || "por_confirmar");
+  for (const [campo, etiqueta] of [["inicio", "Desde (s)"], ["fin", "Hasta (s)"],
+                                   ["desde", "Desde en archivo de fondo (s)"], ["frase_id", "Frase del montaje (opcional)"], ["motivo", "Motivo"]]) {
+    const label = document.createElement("label");
+    const input = document.createElement("input");
+    input.setAttribute("aria-label", etiqueta);
+    input.dataset.campo = campo;
+    if (campo !== "motivo") {
+      input.type = "number";
+      input.min = campo === "frase_id" ? "1" : "0";
+      input.step = campo === "frase_id" ? "1" : ".001";
+      input.required = campo !== "frase_id";
+    }
+    input.value = datos[campo] ?? (campo === "desde" ? 0 : "");
+    label.append(etiqueta + " ", input);
+    fila.append(label, " ");
+  }
+  const quitar = document.createElement("button");
+  quitar.type = "button"; quitar.textContent = "Quitar momento";
+  quitar.onclick = () => { fila.remove(); sonidoSucio = true; };
+  const aviso = document.createElement("p");
+  aviso.dataset.aviso = "";
+  fila.addEventListener("input", () => { sonidoSucio = true; });
+  fila.append(quitar, aviso);
+  $("#sonido-momentos").append(fila);
+}
+
+async function pintarSonido(nombre) {
+  const d = await api(apiSonido(nombre));
+  if (nombre !== actual || !d?.listo) return;
+  sonido = d;
+  $("#panel-sonido").classList.remove("oculto");
+  $("#sonido-origen").textContent = d.labs ? "Para usar sonido original, carga el audio de la misma copia de la película." : "Se usa la pista sin narración del proyecto si está disponible.";
+  $("#sonido-archivos").textContent = Object.entries(d.pistas).filter(([,v]) => v)
+    .map(([p,v]) => NOMBRE_SONIDO[p] + " · " + v.nombre).join(" | ");
+  for (const id of ["sonido-guardar", "sonido-agregar", "sonido-mezclar", "sonido-json"])
+    $("#" + id).disabled = !!d.ocupado || sonidoSubiendo;
+  for (const pista of ["original", "ambiente", "musica"])
+    $("#sonido-" + pista).disabled = !!d.ocupado || sonidoSubiendo;
+  const firma = JSON.stringify([d.huella, d.plan]);
+  if (!sonidoSucio && claveSonido !== firma) {
+    claveSonido = firma;
+    $("#sonido-momentos").replaceChildren();
+    for (const e of d.plan?.eventos || []) agregarSonido(e);
+  }
+  const porId = new Map((d.resultado.momentos || []).map(e => [e.id,e]));
+  for (const fila of $("#sonido-momentos").children) {
+    const celda = fila.querySelector("[data-aviso]");
+    const e = !sonidoSucio && d.vigente ? porId.get(fila.dataset.id) : null;
+    const mensaje = e?.aviso || "";
+    if (celda.dataset.mensaje === mensaje && celda.dataset.inicio === String(e?.inicio)) continue;
+    celda.dataset.mensaje = mensaje; celda.dataset.inicio = String(e?.inicio);
+    celda.replaceChildren(mensaje);
+    if (Number.isFinite(e?.inicio)) {
+      const oir = document.createElement("button");
+      oir.type = "button";
+      oir.textContent = `Escuchar desde ${e.inicio.toFixed(2)} s`;
+      oir.onclick = () => {
+        const video = $("#sonido-resultado video");
+        if (!video || !Number.isFinite(video.duration)) return;
+        video.currentTime = e.inicio;
+        video.play().catch(() => {});
+      };
+      celda.append(" ", oir);
+    }
+  }
+  const resultado = JSON.stringify(d.resultado.archivos || []);
+  if (firmaResultadoSonido !== resultado) {
+    firmaResultadoSonido = resultado;
+    const zona = $("#sonido-resultado");
+    zona.replaceChildren();
+    if (Number.isFinite(d.resultado.niveles?.lufs)) {
+      const nivel = document.createElement("p");
+      nivel.textContent = `Sonoridad medida ${d.resultado.niveles.lufs.toFixed(1)} LUFS · pico ${d.resultado.niveles.pico_dbtp.toFixed(1)} dBTP`;
+      zona.append(nivel);
+    }
+    for (const [i, archivo] of (d.resultado.archivos || []).entries()) {
+      const url = `/api/proyectos/${encodeURIComponent(nombre)}/archivo/${archivo.split("/").map(encodeURIComponent).join("/")}`;
+      if (i === 0) {
+        const video = document.createElement("video");
+        video.controls = true; video.src = url; video.preload = "metadata"; video.style.width = "100%";
+        zona.append(video);
+      }
+      const enlace = document.createElement("a");
+      enlace.href = url;
+      enlace.download = archivo.split("/").at(-1);
+      enlace.textContent = i ? "Descargar " + enlace.download : "Descargar video con sonido";
+      zona.append(enlace, " · ");
+    }
+  }
+  const ex = await api(`/api/proyectos/${encodeURIComponent(nombre)}/exportar`);
+  if (nombre !== actual) return;
+  const mezclando = ex.formato === "sonido" && ex.trabajando;
+  $("#sonido-pausar").classList.toggle("oculto", !mezclando);
+  $("#sonido-mezclar").textContent = ex.formato === "sonido" && ex.cancelado
+    ? "Reanudar mezcla" : "Preparar vista previa y pistas";
+  $("#sonido-estado").textContent = (mezclando ? ex.mensaje + " " + ex.progreso + " %"
+    : ex.formato === "sonido" && ex.error ? ex.error
+    : d.aviso || (d.resultado.archivos && (!d.vigente || sonidoSucio) ? "La mezcla visible corresponde a los ajustes anteriores."
+                                                                    : ex.formato === "sonido" && ex.cancelado ? "Mezcla detenida." : ""));
+}
+
+async function guardarSonido(nombre, mapa) {
+  const r = await fetch(apiSonido(nombre) + "/mapa", {method:"POST", headers:{"Content-Type":"application/json"},
+                                                      body:JSON.stringify(mapa)});
+  if (!r.ok) { avisar(await detalle(r, "No se pudo guardar el mapa.")); return false; }
+  if (nombre === actual) { sonidoSucio = false; claveSonido = ""; }
+  return true;
+}
+function leerMapaSonido() {
+  const eventos = [...$("#sonido-momentos").children].map(fila => {
+    const datos = {id:fila.dataset.id, tipo:fila.dataset.tipo};
+    for (const c of fila.querySelectorAll("[data-campo]")) datos[c.dataset.campo] = c.type === "number" ? c.valueAsNumber : c.value;
+    return datos;
+  });
+  return {version:1, huella:sonido.huella, eventos};
+}
+$("#sonido-form").onsubmit = async e => {
+  e.preventDefault();
+  const nombre = actual;
+  if ((sonidoSucio || sonido.plan) && !await guardarSonido(nombre, leerMapaSonido())) return;
+  if (nombre !== actual) return;
+  await exportar("sonido");
+  pintarSonido(nombre);
+};
+$("#sonido-guardar").onclick = async () => {
+  const nombre = actual;
+  if ($("#sonido-form").reportValidity() && await guardarSonido(nombre, leerMapaSonido())) {
+    avisar("Momentos guardados.");
+    if (nombre === actual) pintarSonido(nombre);
+  }
+};
+$("#sonido-agregar").onclick = () => { agregarSonido(); sonidoSucio = true; };
+$("#sonido-huella").onclick = async () => {
+  try { await navigator.clipboard.writeText(sonido.huella); avisar("Huella copiada."); }
+  catch (_) { avisar("No se pudo copiar la huella."); }
+};
+$("#sonido-json").onchange = async e => {
+  const nombre = actual, archivo = e.target.files[0];
+  e.target.value = "";
+  if (!archivo) return;
+  try {
+    if (await guardarSonido(nombre, JSON.parse(await archivo.text())) && nombre === actual) pintarSonido(nombre);
+  } catch (_) { avisar("No se pudo leer el JSON del mapa de sonido."); }
+};
+$("#sonido-pausar").onclick = async () => {
+  const nombre = actual;
+  await api(`/api/proyectos/${encodeURIComponent(nombre)}/exportar/cancelar`, {method:"POST"});
+  if (nombre === actual) pintarSonido(nombre);
+};
+for (const pista of ["original", "ambiente", "musica"]) {
+  $("#sonido-" + pista).onchange = e => {
+    const nombre = actual, archivo = e.target.files[0];
+    e.target.value = "";
+    if (!archivo) return;
+    const datos = new FormData(); datos.append("audio", archivo);
+    sonidoSubiendo = true;
+    subirCon(apiSonido(nombre) + "/pistas/" + pista, datos, "#sonido-subida", "#sonido-cancelar-subida", () => {
+      sonidoSubiendo = false;
+      if (nombre === actual) pintarSonido(nombre);
+    });
+  };
 }
 
 async function alternar(i) {
