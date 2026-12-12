@@ -303,6 +303,38 @@ class Editor(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "empalme"):
             ajuste_cortes.segundo_audio(6, 7, clips)
 
+    def test_frase_larga_protege_el_cuadro_de_la_accion_en_una_toma_corta(self):
+        fuente = self.dir / "tres-tomas.mp4"
+        voz = self.dir / "frase.wav"
+        ffmpeg("-f", "lavfi", "-i", "color=blue:size=160x90:rate=30:duration=4.5",
+               "-vf", ("drawbox=c=red:t=fill:enable='between(n,45,89)',"
+                       "drawbox=c=yellow:t=fill:enable='between(n,60,74)',"
+                       "drawbox=c=green:t=fill:enable='gte(n,90)'"), fuente)
+        ffmpeg("-f", "lavfi", "-i", "sine=frequency=740:duration=3.5", voz)
+        tomas = [{"n": n + 1, "inicio": n * 1.5, "fin": (n + 1) * 1.5} for n in range(3)]
+        f, _ = interpretar(1, "Ana abre la puerta.", (0, 4.5), False)
+        f.ancla = {"inicio": 2.0, "fin": 2.5, "voz": 1.2}
+        elector = Elector(tomas, [], {}, {})
+        salida = montaje.montar_frase(f, voz, fuente, [], [], None, (160, 90), self.dir / "automatica",
+                                      elector=elector)
+        manual = montaje.montar_frase(f, voz, fuente, [], [], None, (160, 90), self.dir / "ajustada",
+                                      elector=Elector(tomas, [], {}, {}),
+                                      ajuste={"toma": [1.5, 3.0]})
+        for video in (salida, manual):
+            colores = subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(video), "-map", "0:v:0",
+                                               "-vf", "crop=2:2:60:40", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"])
+            def amarillo(n):
+                r, g, b = colores[n * 12:n * 12 + 3]
+                return r > 200 and g > 200 and b < 40
+            self.assertFalse(amarillo(35))
+            self.assertTrue(all(amarillo(n) for n in range(36, 51)))
+            self.assertFalse(amarillo(51))
+        self.assertEqual(elector.usadas, {1, 2, 3})
+        sin_inicio = Elector(tomas, [], {}, {})
+        with self.assertRaisesRegex(ValueError, "Falta imagen comprobada"):
+            sin_inicio.elegir([(1.5, 4.5)], f.hablado, 3.5, ancla=f.ancla)
+        self.assertEqual(sin_inicio.usadas, set())
+
     def test_nombres_repetidos_y_originales(self):
         a, b = proyecto.Proyecto.crear(self.video), proyecto.Proyecto.crear(self.video)
         self.assertNotEqual(a.dir, b.dir)

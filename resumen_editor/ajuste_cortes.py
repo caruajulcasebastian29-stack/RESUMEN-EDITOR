@@ -28,21 +28,29 @@ def _contenido(desde, hasta, fuentes, excluidos):
             and not any(min(hasta, x["fin"]) - max(desde, x["inicio"]) > 1e-6 for x in excluidos))
 
 
-def resolver(frase, datos, duracion, excluidos, fondo, fps):
+def resolver(frase, datos, duracion, excluidos, fondo, fps, *, elector=None, dur_voz=None, reservar=False):
     """El margen indicado debe cubrir la locución y conservar la acción protegida."""
     datos = validar(datos)
     fuentes = frase.fuentes or [frase.fuente]
     a, b = datos["toma"]
-    inicio = a
-    if frase.ancla:
+    if frase.ancla and elector is not None:
         marca = frase.ancla
-        inicio = marca["inicio"] - marca["voz"]
-        if (marca["voz"] < 0 or marca["fin"] > inicio + duracion + 1e-6
-                or not a - 1e-6 <= inicio or inicio + duracion > b + 1e-6):
-            raise ValueError("La toma no cubre el momento imprescindible sincronizado con la voz.")
-    fin = inicio + duracion
-    if fin > b + 1e-6 or not _contenido(inicio, fin, fuentes, excluidos):
-        raise ValueError("La toma no cubre la duración de la frase dentro de sus imágenes comprobadas.")
+        if dur_voz is not None and marca["voz"] + marca["fin"] - marca["inicio"] > dur_voz + 1e-6:
+            raise ValueError("La acción imprescindible no cabe en la voz. Acorta la marca o ajusta su momento.")
+        trozos = elector.elegir(fuentes, frase.hablado, duracion, reservar=reservar, ancla=marca,
+                                toma_preferida=(a, b))
+    else:
+        inicio = a
+        if frase.ancla:
+            marca = frase.ancla
+            inicio = marca["inicio"] - marca["voz"]
+            if (marca["fin"] > inicio + duracion + 1e-6
+                    or not a - 1e-6 <= inicio or inicio + duracion > b + 1e-6):
+                raise ValueError("La toma no cubre el momento imprescindible sincronizado con la voz.")
+        fin = inicio + duracion
+        if fin > b + 1e-6 or not _contenido(inicio, fin, fuentes, excluidos):
+            raise ValueError("La toma no cubre la duración de la frase dentro de sus imágenes comprobadas.")
+        trozos = [(inicio, fin)]
     pausa = None
     if datos["pausa"]:
         if fondo is None:
@@ -54,10 +62,10 @@ def resolver(frase, datos, duracion, excluidos, fondo, fps):
         termina = ini + cuadros / fps
         if not _contenido(ini, termina, fuentes, excluidos):
             raise ValueError("La pausa debe estar dentro de las imágenes comprobadas de la frase.")
-        if ini < fin - 1e-6:
+        if ini < trozos[-1][1] - 1e-6:
             raise ValueError("La imagen del sonido debe venir después de la toma narrada.")
         pausa = (ini, termina, cuadros)
-    return (inicio, fin), pausa
+    return trozos, pausa
 
 
 def guardar_audio(p, origen):

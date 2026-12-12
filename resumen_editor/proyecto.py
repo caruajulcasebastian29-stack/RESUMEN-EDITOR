@@ -272,12 +272,14 @@ class Proyecto:
                 if f.ancla_voz and firma["voz"] != f.ancla_voz:
                     raise ValueError(f"La voz de la frase {f.id} cambió. Vuelve a confirmar su momento imprescindible.")
                 firma["ancla"] = f.ancla
+                firma["montaje_ancla"] = 2
             cache = self._registro(f"trabajo/{hecha.name}")
             ajuste = vista[1] if vista else ajustes_corte.get(str(f.id))
             if ajuste and voz_externa:
                 dur = voz_final["cuadros"] / montaje.FPS
                 try:
-                    _, pausa = ajuste_cortes.resolver(f, ajuste, dur, excluidos, audio_pausa, montaje.FPS)
+                    _, pausa = ajuste_cortes.resolver(f, ajuste, dur, excluidos, audio_pausa, montaje.FPS,
+                                                      elector=elector, dur_voz=voz_final["fin_hablado"])
                     if pausa:
                         ajuste_cortes.segundo_audio(pausa[0], pausa[1], clips_labs)
                 except ValueError as problema:

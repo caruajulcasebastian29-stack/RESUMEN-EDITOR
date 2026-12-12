@@ -82,28 +82,71 @@ class Elector:
             return nuevas
         return candidatas
 
-    def _elegir_ancla(self, candidatas, dur, ancla, reservar):
-        ancla = validar_ancla(ancla)
-        inicio, fin, voz = ancla["inicio"], ancla["fin"], ancla["voz"]
-        if fin - inicio + 1e-6 < 1 / 30:
+    @staticmethod
+    def _rellenar_lado(candidatas, borde, duracion, antes):
+        """Toma material comprobado desde el borde hacia fuera, sin reutilizar segundos."""
+        trozos = []
+        orden = reversed(candidatas) if antes else iter(candidatas)
+        for t in orden:
+            disponible = borde - t["inicio"] if antes else t["fin"] - borde
+            if disponible <= 0 or duracion <= 1e-6:
+                continue
+            if antes:
+                fin = min(borde, t["fin"])
+                ini = max(t["inicio"], fin - duracion)
+                siguiente = ini
+            else:
+                ini = max(borde, t["inicio"])
+                fin = min(t["fin"], ini + duracion)
+                siguiente = fin
+            if fin <= ini:
+                continue
+            trozos.append((ini, fin, t["n"]))
+            duracion -= fin - ini
+            borde = siguiente
+        if duracion > 1e-6:
+            return None
+        return list(reversed(trozos)) if antes else trozos
+
+    def _elegir_ancla(self, candidatas, dur, ancla, reservar, preferida=None):
+        marca = validar_ancla(ancla)
+        inicio, fin, voz = marca["inicio"], marca["fin"], marca["voz"]
+        accion = fin - inicio
+        if accion + 1e-6 < 1 / 30:
             raise ValueError("El momento imprescindible debe cubrir al menos un fotograma.")
-        if voz + (fin - inicio) > dur + 1e-6:
+        despues = dur - voz - accion
+        if despues < -1e-6:
             raise ValueError("La acción imprescindible no cabe en la voz. Acorta la marca o ajusta su momento.")
-        desde = inicio - voz
-        hasta = desde + dur
-        for toma in candidatas:
-            if toma["inicio"] <= desde + 1e-6 and hasta <= toma["fin"] + 1e-6:
-                if reservar:
-                    self.usadas.add(toma["n"])
-                return [(max(desde, toma["inicio"]), min(hasta, toma["fin"]))]
-        raise ValueError("El momento imprescindible y la voz no caben en una toma válida. Revisa el tramo o divide la frase.")
+        a, b = preferida if preferida is not None else (-math.inf, math.inf)
+        if not a - 1e-6 <= inicio < fin <= b + 1e-6:
+            raise ValueError("La toma elegida no contiene el momento imprescindible.")
+        opciones = [t for t in candidatas if t["inicio"] - 1e-6 <= inicio < fin <= t["fin"] + 1e-6]
+        if not opciones:
+            raise ValueError("El momento imprescindible no está completo en una toma de la evidencia.")
+        for t in opciones:
+            desde = max(inicio - voz, t["inicio"], a)
+            hasta = min(fin + despues, t["fin"], b)
+            izq = self._rellenar_lado(candidatas, desde, voz - (inicio - desde), True)
+            der = self._rellenar_lado(candidatas, hasta, despues - (hasta - fin), False)
+            if izq is None or der is None:
+                continue
+            piezas = [*izq, (desde, hasta, t["n"]), *der]
+            if reservar:
+                self.usadas.update(n for _, _, n in piezas)
+            unidos = []
+            for x, y, n in piezas:
+                if unidos and unidos[-1][2] == n and abs(unidos[-1][1] - x) <= 1e-6:
+                    unidos[-1] = (unidos[-1][0], y, n)
+                else:
+                    unidos.append((x, y, n))
+            return [(x, y) for x, y, _ in unidos]
+        raise ValueError("Falta imagen comprobada antes o después del momento imprescindible. Revisa su tramo.")
 
     def elegir(self, fuentes: list[tuple[float, float]], texto: str, dur: float,
-               reservar: bool = True, tiempos=None, ancla=None) -> list[tuple[float, float]]:
+               reservar: bool = True, tiempos=None, ancla=None, toma_preferida=None) -> list[tuple[float, float]]:
         """reservar=False para el gancho: sus tomas pueden volver a salir cuando la historia llegue ahí."""
         if ancla is not None:
-            # Una acción confirmada puede reutilizar una toma. La marca manda sobre el reparto automático.
-            return self._elegir_ancla(self._candidatas(fuentes, math.inf), dur, ancla, reservar)
+            return self._elegir_ancla(self._candidatas(fuentes, math.inf), dur, ancla, reservar, toma_preferida)
         n_ideal = max(1, round(dur / self.mediana))
         cand = self._candidatas(fuentes, dur)
         disponible = sum(t["fin"] - t["inicio"] for t in cand)

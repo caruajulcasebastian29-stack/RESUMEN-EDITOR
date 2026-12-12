@@ -37,3 +37,9 @@ audio limpio juntos. Se valida la acción imprescindible antes de renderizar.
 Si aparece un mapache encima de esa acción, se deja libre la imagen en esa
 frase. El paquete de Labs mantiene disponible el ajuste de imagen. La pausa
 con sonido original requiere una pista limpia sincronizada con su recorte.
+
+Una toma corta puede proteger una acción dentro de una frase larga. Se conserva
+el intervalo confirmado en el instante de voz y se completa lo anterior y lo
+posterior con tomas de la evidencia, en el orden de la escena. La vista manual
+también usa este criterio cuando hay una acción confirmada. Si falta material
+de un lado, se pide revisar la frase antes de volver a montar.

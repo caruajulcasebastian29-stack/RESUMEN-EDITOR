@@ -90,16 +90,28 @@ def elegir_planos(fuente: tuple[float, float], dur: float, cortes: list[dict],
     return trozos
 
 
-def _render_base(video: Path, trozos, logo, tamano, destino: Path) -> None:
+def _render_base(video: Path, trozos, logo, tamano, destino: Path, *, ajustar_cuadros=False) -> None:
     W, H = tamano
-    entradas = []
-    for s, e in trozos:  # una entrada por trozo con búsqueda rápida, en vez de decodificar todo el video
-        entradas += ["-ss", f"{s:.3f}", "-t", f"{e - s:.3f}", "-i", str(video)]
-    partes = [f"[{i}:v]setpts=PTS-STARTPTS,scale={W}:{H},setsar=1,fps={FPS}[t{i}]" for i in range(len(trozos))]
-    etiquetas = "".join(f"[t{i}]" for i in range(len(trozos)))
+    entradas, partes = [], []
+    acumulado, vistos = 0.0, 0
+    decimales = 6 if ajustar_cuadros else 3
+    for s, e in trozos:  # una entrada por trozo con búsqueda rápida
+        filtro_plano = f"setpts=PTS-STARTPTS,scale={W}:{H},setsar=1,fps={FPS}"
+        if ajustar_cuadros:
+            acumulado += (e - s) * FPS
+            total = round(acumulado)
+            cuenta = total - vistos
+            vistos = total
+            if not cuenta:
+                continue
+            filtro_plano += f",tpad=stop_mode=clone:stop=1,trim=end_frame={cuenta}"
+        i = len(partes)
+        entradas += ["-ss", f"{s:.{decimales}f}", "-t", f"{e - s:.{decimales}f}", "-i", str(video)]
+        partes.append(f"[{i}:v]{filtro_plano}[t{i}]")
+    etiquetas = "".join(f"[t{i}]" for i in range(len(partes)))
     kx, ky = W / _tam_origen(video)[0], H / _tam_origen(video)[1]
     logo_esc = {k: int(v * (kx if k in ("x", "w") else ky)) for k, v in logo.items() if k in "xywh"} if logo else None
-    filtro = ";".join(partes) + f";{etiquetas}concat=n={len(trozos)}:v=1:a=0," \
+    filtro = ";".join(partes) + f";{etiquetas}concat=n={len(partes)}:v=1:a=0," \
              f"{filtro_logo(logo_esc)},format=yuv420p[v]"
     subprocess.run(["ffmpeg", "-loglevel", "error", "-y", *entradas, "-filter_complex", filtro, "-map", "[v]",
                     "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", str(destino)], check=True)
@@ -186,8 +198,8 @@ def montar_frase(f: Frase, voz: Path, video: Path, cortes, excluidos, logo, tama
     pausa = None
     cuadros_locucion = cuadros
     if ajuste:
-        toma, pausa = ajuste_cortes.resolver(f, ajuste, dur, excluidos, audio_pausa, FPS)
-        trozos = [toma]
+        trozos, pausa = ajuste_cortes.resolver(f, ajuste, dur, excluidos, audio_pausa, FPS,
+                                              elector=elector, dur_voz=voz_final["fin_hablado"] if voz_final else dur_voz)
     elif elector is not None:
         fuentes = [tuple(x) for x in getattr(f, "fuentes", None) or [f.fuente]]
         trozos = elector.elegir(fuentes, f.hablado, dur_voz, reservar=not getattr(f, "fuentes", None),
@@ -196,7 +208,8 @@ def montar_frase(f: Frase, voz: Path, video: Path, cortes, excluidos, logo, tama
         trozos = elegir_planos(f.fuente, dur, cortes, excluidos)
     base = trabajo / f"base_{f.id:03d}.mp4"
     tramos_imagen = trozos + [(pausa[0], pausa[1])] if pausa else trozos
-    _render_base(video, tramos_imagen, logo, tamano, base)
+    opciones_cuadros = {"ajustar_cuadros": True} if f.ancla else {}
+    _render_base(video, tramos_imagen, logo, tamano, base, **opciones_cuadros)
     audio = _audio_frase(f, voz, cuadros_locucion * (44100 // FPS), trabajo, fondo, trozos, voz_final=voz_final)
     if pausa:
         desde = ajuste_cortes.segundo_audio(pausa[0], pausa[1], clips_labs)
