@@ -87,14 +87,15 @@ class MapaSonido(unittest.TestCase):
     def test_gancho_no_adelanta_la_revelacion(self):
         mapa = {"hechos": [{"inicio": 0, "fin": 70, "emocion": "drama", "importancia": 3},
                            {"inicio": 70, "fin": 100, "emocion": "tensión", "importancia": 5}]}
-        sonidos = {"eventos": [{"tipo": "grito", "inicio": 80.0, "fin": 82.0, "fuerza": 0.7}], "por_segundo": []}
+        sonidos = {"eventos": [{"tipo": "disparo_o_explosion", "inicio": 80.0, "fin": 82.0, "fuerza": 0.7}],
+                   "por_segundo": []}
         frases = [{"id": 1, "fuente": [0, 5], "fuentes": [[0, 5], [79, 83]], "pausa": False},   # gancho
                   {"id": 9, "fuente": [79, 83], "fuentes": None, "pausa": False}]               # su momento
         r = M.armar(sonidos, None, 100.0, mapa, frases=frases)
         gancho, propia = r["frases"]
         self.assertIsNone(gancho["dejar_sonar"])
         self.assertIn("revelación", gancho["descartados"][0]["motivo"])
-        self.assertEqual(propia["dejar_sonar"]["que"], "grito")
+        self.assertEqual(propia["dejar_sonar"]["que"], "disparo_o_explosion")
 
     def test_sin_mapa_la_escena_queda_con_evidencia_insuficiente(self):
         r = M.armar({"eventos": [], "por_segundo": []}, None, 65.0)
@@ -131,10 +132,98 @@ class MapaSonido(unittest.TestCase):
     def test_propuesta_de_labs_pasa_al_tiempo_de_la_pelicula(self):
         clips = [{"inicio": 0.0, "fin": 10.0, "pelicula": [500.0, 510.0], "congelado": False},
                  {"inicio": 10.0, "fin": 20.0, "pelicula": [900.0, 910.0], "congelado": False}]
-        sonidos = {"eventos": [{"tipo": "grito", "inicio": 12.0, "fin": 14.0, "fuerza": 0.6}], "por_segundo": []}
+        sonidos = {"eventos": [{"tipo": "golpe", "inicio": 12.0, "fin": 14.0, "fuerza": 0.6}], "por_segundo": []}
         p = M.a_propuesta(M.armar(sonidos, None, 20.0), "h", clips)
         e = p["eventos"][0]
         self.assertEqual((e["inicio"], e["fin"]), (902.0, 904.0))
+
+    # ---- revisión de Codex del PR #10 (casos reproducibles)
+    def test_grito_se_mide_en_la_pista_de_voces(self):
+        # 3) etiqueta de grito a 12–14 s y un golpe SOLO en el fondo a 13,5 s: no es el grito
+        fondo, voz = self.d / "fondo.wav", self.d / "voz.wav"
+        fondo_con_golpe(fondo, 30, 13.5)
+        fondo_con_golpe(voz, 30, 12.6)
+        sonidos = {"eventos": [{"tipo": "grito", "inicio": 12.0, "fin": 14.0, "fuerza": 0.6}], "por_segundo": []}
+        m = M.armar(sonidos, None, 30.0, None, fondo, voz=voz)["momentos"][0]
+        self.assertEqual(m["pista"], "voz")
+        self.assertAlmostEqual(m["inicio"], 12.6, delta=0.06)       # el pico de la voz, no el golpe del fondo
+        self.assertEqual(m["evidencia"]["fuente"], "voz.wav")
+        sin_voz = M.armar(sonidos, None, 30.0, None, fondo)["momentos"][0]
+        self.assertNotEqual(sin_voz["inicio"], 13.5)                  # no se atribuye el golpe del fondo
+        self.assertTrue(sin_voz["evidencia_insuficiente"])           # se escucha antes de usarlo
+
+    def test_grito_con_el_narrador_encima_no_se_mide(self):
+        # en un proyecto voz.wav también trae al narrador: su sílaba no debe pasar por el grito
+        voz = self.d / "voz.wav"
+        fondo_con_golpe(voz, 30, 12.6)
+        palabras = {"tramos": [{"inicio": 11.0, "fin": 15.0, "hablante": "narrador", "texto": "Y entonces…"}]}
+        sonidos = {"eventos": [{"tipo": "grito", "inicio": 12.0, "fin": 14.0, "fuerza": 0.8}], "por_segundo": []}
+        m = M.armar(sonidos, palabras, 30.0, voz=voz)["momentos"][0]
+        self.assertTrue(m["evidencia_insuficiente"])
+        self.assertIn("narrador", m["aviso"])
+
+    def test_gancho_marcado_con_una_sola_fuente(self):
+        # 4) el guionista marca gancho con una sola fuente: tampoco adelanta la revelación
+        mapa = {"hechos": [{"inicio": 0, "fin": 70, "emocion": "drama", "importancia": 3},
+                           {"inicio": 70, "fin": 100, "emocion": "tensión", "importancia": 5}]}
+        sonidos = {"eventos": [{"tipo": "disparo_o_explosion", "inicio": 80.0, "fin": 82.0, "fuerza": 0.7}],
+                   "por_segundo": []}
+        r = M.armar(sonidos, None, 100.0, mapa,
+                    frases=[{"id": 1, "fuente": [79, 83], "fuentes": None, "pausa": False, "gancho": True}])
+        self.assertIsNone(r["frases"][0]["dejar_sonar"])
+        self.assertIn("revelación", r["frases"][0]["descartados"][0]["motivo"])
+
+    def test_sin_escuchar_no_se_afirma_que_no_hay_musica(self):
+        # 5) escena de tensión sin análisis acústico: ni ambiente ni pausa, y evidencia insuficiente
+        mapa = {"hechos": [{"inicio": 0, "fin": 30, "emocion": "tensión", "importancia": 3}]}
+        e = M.armar({"eventos": [], "por_segundo": []}, None, 30.0, mapa)["escenas"][0]
+        self.assertTrue(e["evidencia_insuficiente"])
+        self.assertNotEqual(e["fondo"], "ambiente")
+        self.assertFalse(e.get("pausa_antes_del_golpe"))
+        self.assertEqual(e["cobertura"], 0.0)
+
+    def test_detener_conserva_el_ultimo_mapa(self):
+        # 6) «Detener» durante la escucha: se propaga y el mapa anterior queda intacto
+        from resumen_editor.cerebro import sonidos as S
+        from resumen_editor.proyecto import Cancelado
+        ent = self.d / "entender"
+        ent.mkdir()
+        (ent / "tomas.json").write_text('{"tomas": [{"inicio": 0, "fin": 30}]}', encoding="utf-8")
+        (ent / "musica.wav").write_bytes(b"x")
+        previo = self.d / "mapa_sonido.json"
+        previo.write_bytes(b'{"version": 1, "momentos": []}')
+        antes = previo.read_bytes()
+        original = S.analizar
+
+        def detener(*a, **k):
+            raise Cancelado()
+        S.analizar = detener
+        try:
+            with self.assertRaises(Cancelado):
+                M.para_proyecto(self.d)
+        finally:
+            S.analizar = original
+        self.assertEqual(previo.read_bytes(), antes)
+        self.assertFalse((ent / "sonido-propuesto.json").exists())
+
+    def test_labs_que_cruza_un_empalme_queda_en_dos_tramos(self):
+        # 2) 0–20 s del resumen = 120–140 s de la película; un sonido que cruza el empalme no se estira
+        clips = [{"inicio": 0.0, "fin": 10.0, "pelicula": [120.0, 130.0], "congelado": False},
+                 {"inicio": 10.0, "fin": 20.0, "pelicula": [400.0, 410.0], "congelado": False}]
+        uno = M.a_propuesta(M.armar({"eventos": [{"tipo": "golpe", "inicio": 5.0, "fin": 6.0, "fuerza": 0.6}],
+                                     "por_segundo": []}, None, 20.0), "h", clips)["eventos"][0]
+        self.assertEqual((uno["inicio"], uno["fin"]), (125.0, 126.0))
+        dos = M.a_propuesta(M.armar({"eventos": [{"tipo": "golpe", "inicio": 9.0, "fin": 11.0, "fuerza": 0.6}],
+                                     "por_segundo": []}, None, 20.0), "h", clips)["eventos"]
+        self.assertEqual([(e["inicio"], e["fin"]) for e in dos], [(129.0, 130.0), (400.0, 401.0)])
+        self.assertEqual(len({e["id"] for e in dos}), 2)
+
+    def test_sonido_elegido_lleva_su_frase(self):
+        palabras = {"tramos": [{"inicio": 24.5, "fin": 25.6, "hablante": "voz_1", "texto": "¿En serio?"}]}
+        r = M.armar({"eventos": [], "por_segundo": []}, palabras, 40.0,
+                    frases=[{"id": 7, "fuente": [20.0, 26.0], "fuentes": None, "pausa": False}])
+        e = M.a_propuesta(r, "h")["eventos"][0]
+        self.assertEqual((e["frase"], e["colocar"], e["pista_pelicula"]), (7, "despues_de_la_voz", "voz"))
 
 
 if __name__ == "__main__":
