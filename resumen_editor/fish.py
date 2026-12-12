@@ -87,6 +87,22 @@ def _copiar_insumos(p, carpeta, firma):
     if archivos.huella(carpeta / "guion-provisional.json") != firma or copiar(p)["guion"] != firma:
         raise ValueError("Cambió el guion mientras se preparaba la grabación. Vuelve a copiarlo.")
 
+    _, frases = guion.cargar(carpeta / "guion-provisional.json")
+    duraciones = {}
+    for f in frases:
+        if f.ancla is None:
+            continue
+        meta = p._registro(f"trabajo/frase_{f.id:03d}.json")
+        dur = meta.get("dur_voz")
+        archivo = p.dir / f"voz/{f.id:03d}.wav"
+        if (not _tiempo(dur) or not 0 <= f.ancla["voz"] < dur or not archivo.is_file()
+                or meta.get("firma", {}).get("ancla") != f.ancla):
+            continue
+        huella = archivos.huella(archivo)
+        if meta["firma"].get("voz") == huella and (not f.ancla_voz or f.ancla_voz == huella):
+            duraciones[str(f.id)] = dur
+    archivos.guardar_json(carpeta / "duraciones-provisionales.json", duraciones)
+
 
 def importar(p, archivo, nombre, firma):
     extension = Path(nombre or "").suffix.lower()
@@ -236,6 +252,10 @@ def _alinear(wav, frases, *, revisar, aviso):
     estados = {"ok": "alineada", "falta": "faltante", "revisar": "dudosa"}
     filas = [dict(f, estado=estados[f["estado"]], motivo=" ".join(f["avisos"]),
                   limites=f.get("limites", [])) for f in resultado["frases"]]
+    con_duracion = {f["id"] for f in frases if f.get("dur_provisional")}
+    for fila in filas:
+        if fila["id"] not in con_duracion:
+            fila.pop("ancla_sugerida", None)
     for extra in resultado["sobrantes"]:
         con_tiempo = [f for f in filas if _tiempo(f["inicio"]) and _tiempo(f["fin"])]
         if not con_tiempo:
@@ -260,8 +280,11 @@ def _marcas(edicion, frases, filas):
         censura_ok = not f.groseria or (isinstance(intervalo, list) and len(intervalo) == 2
                                       and all(_tiempo(t) for t in intervalo) and a <= intervalo[0] < intervalo[1] <= b)
         if not ancla_ok or not censura_ok:
+            sugerida = fila.get("ancla_sugerida")
             pendientes.append({"id": f.id, "hablado": f.hablado, "inicio": a, "fin": b,
-                              "accion": not ancla_ok, "groseria": f.groseria if not censura_ok else None})
+                              "accion": not ancla_ok,
+                              "sugerida": sugerida if _tiempo(sugerida) and a <= sugerida < b else None,
+                              "groseria": f.groseria if not censura_ok else None})
         fila["ancla_voz"], fila["censura_voz"] = ancla, intervalo
     return pendientes
 
@@ -310,10 +333,12 @@ def montar(p, estado, avisar, *, alinear=None):
     _, frases = guion.cargar(carpeta / "guion-provisional.json")
     with wave.open(str(wav), "rb") as audio:
         dur = audio.getnframes() / TASA
-    firma = {"version": 2, "guion": estado["guion"], "wav": archivos.huella(wav)}
+    firma = {"version": 3, "guion": estado["guion"], "wav": archivos.huella(wav)}
     registro = edicion.leer("medicion.json", {})
     if registro.get("firma") != firma:
-        entrada = [dict(id=f.id, hablado=f.hablado, ancla=f.ancla) for f in frases]
+        duraciones = edicion.leer("duraciones-provisionales.json", {})
+        entrada = [dict(id=f.id, hablado=f.hablado, ancla=f.ancla,
+                        dur_provisional=duraciones.get(str(f.id))) for f in frases]
         filas = alinear(wav, entrada, revisar=p.revisar_parada, aviso=avisar)
         edicion.escribir("medicion.json", dict(firma=firma, filas=filas))
     else:

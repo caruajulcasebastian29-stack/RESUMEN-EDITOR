@@ -71,6 +71,8 @@ class Editor(unittest.TestCase):
         def alineador(wav, frases, *, revisar, aviso):
             revisar()
             self.assertEqual([f["hablado"] for f in frases], ["Hola", "Adiós"])
+            if frases[1]["ancla"]:
+                self.assertEqual(frases[1]["dur_provisional"], 2)
             with wave.open(str(wav), "rb") as grabacion:
                 dur = grabacion.getnframes() / grabacion.getframerate()
             inicio = 0.85 if dur < 2.3 else 1.85
@@ -79,7 +81,7 @@ class Editor(unittest.TestCase):
             return [
                 {"id": 1, "estado": "alineada", "inicio": 0.03, "fin": inicio - 0.1, "limites": [inicio - 0.1]},
                 {"id": 2, "estado": "dudosa" if dur > 2.3 else "alineada", "inicio": inicio,
-                 "fin": dur - 0.1, "limites": [dur - 0.1], "motivo": "Pausa corta" if dur > 2.3 else ""},
+                 "fin": dur - 0.1, "limites": [dur - 0.1], "ancla_sugerida": 1.25, "motivo": "Pausa corta" if dur > 2.3 else ""},
             ]
 
         def montar_con_medicion(p, e, aviso):
@@ -129,10 +131,16 @@ class Editor(unittest.TestCase):
             original["frases"][1].update(texto="[groseria: Adiós]",
                                           ancla={"inicio": 3.5, "fin": 3.7, "voz": 0.3})
             p.escribir("guion.json", original)
+            provisional = p.dir / "voz/002.wav"
+            provisional.parent.mkdir()
+            shutil.copyfile(self.voz, provisional)
+            p.escribir("trabajo/frase_002.json", {"dur_voz": 2, "firma": {
+                "voz": archivos.huella(provisional), "ancla": original["frases"][1]["ancla"]}})
             nuevo = cliente.get(api + "/fish/guion").json()
             pendiente = grabar(cliente, nuevo["guion"], 2, "mp3")
             self.assertEqual(pendiente["estado"], "confirmar", pendiente)
             self.assertEqual(pendiente["marcas"][0]["id"], 2)
+            self.assertEqual(pendiente["marcas"][0]["sugerida"], 1.25)
             url = api + "/fish/marcas/" + pendiente["pendiente"]
             rechazado = cliente.post(url, json={"2": {"ancla": .2}})
             self.assertEqual(rechazado.status_code, 422, rechazado.text)

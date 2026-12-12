@@ -1098,7 +1098,20 @@ function pintarMarcasFish(f, ocupado) {
     };
     bloque.append(titulo, texto, saltar);
     const item = entradas[f.id] = {};
-    if (f.accion) item.ancla = campo(bloque, "Inicio de la palabra de la acción", f);
+    if (f.accion) {
+      item.ancla = campo(bloque, "Inicio de la palabra de la acción", f);
+      if (Number.isFinite(f.sugerida)) {
+        const sugerencia = document.createElement("button");
+        sugerencia.type = "button";
+        sugerencia.textContent = `Escuchar cerca de ${f.sugerida.toFixed(3)} s (estimado)`;
+        sugerencia.onclick = () => {
+          if (!Number.isFinite(audio.duration)) return;
+          audio.currentTime = Math.max(f.inicio, f.sugerida - .25);
+          audio.play().catch(() => {});
+        };
+        bloque.append(sugerencia);
+      }
+    }
     if (f.groseria) {
       item.censura = [campo(bloque, "Inicio de la grosería", f), campo(bloque, "Fin de la grosería", f)];
     }
