@@ -121,6 +121,27 @@ class Tarjetas(unittest.TestCase):
         t = next(t for t in T.proponer(frases, MAPA, titulo="")["tarjetas"] if t["tipo"] == "tarjeta_lugar")
         self.assertEqual((t["texto"], t["confianza"], t["marca"]), ("NUEVA YORK", "alta", "[lugar: NUEVA YORK]"))
 
+    def test_formato_del_panel_de_acabado(self):
+        momentos = {"frases": [{"id": 2, "ancla": {"inicio": 10.0, "fin": 11.9, "voz": 0.0}}]}
+        frases = [frase(1, "Aquí conocemos a Ed, un profesor sin suerte.", dur=6.0),
+                  frase(5, "La escuela era vieja y nadie quería enseñar ahí.", dur=6.0, desde=6),
+                  frase(2, "Un año después, todo cambió.", dur=2.0, desde=10), frase(3, "Ed sigue.", desde=12)]
+        datos = T.proponer(frases, MAPA, momentos=momentos)
+        g = T.a_graficos(datos, "abc")
+        self.assertEqual((g["version"], g["huella_guion"]), (1, "abc"))
+        por_tipo = {x["tipo"]: x for x in g["graficos"]}
+        self.assertTrue({"titulo", "tiempo"} <= set(por_tipo))
+        for x in g["graficos"]:
+            self.assertIn(x["posicion"], ("arriba", "abajo"))
+            self.assertIn(x["estado"], ("por_confirmar", "usar", "omitir"))
+            self.assertLess(x["inicio"], x["fin"])
+            self.assertIsInstance(x["frase_id"], int)
+        self.assertEqual(por_tipo["titulo"]["posicion"], "arriba")
+        rot = T.a_graficos(T.proponer([frase(1, "Aquí conocemos a Ed.", dur=6.0), frase(2, "Ed sigue.", desde=6)],
+                                      MAPA, titulo=""), "abc")["graficos"][0]
+        self.assertEqual((rot["tipo"], rot["posicion"]), ("personaje", "abajo"))
+        self.assertEqual(por_tipo["tiempo"]["estado"], "omitir")   # tapaba la acción: no entra sin revisarla
+
 
 if __name__ == "__main__":
     unittest.main()

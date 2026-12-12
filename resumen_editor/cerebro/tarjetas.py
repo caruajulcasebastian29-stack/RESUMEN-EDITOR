@@ -256,9 +256,27 @@ def proponer(frases: list[dict], mapa: dict | None = None, tomas: list[dict] | N
     return {"version": VERSION, "tarjetas": tarjetas, "descartes": descartes, "resumen": resumen}
 
 
+# ---------------------------------------------------------------- formato del panel de acabado (PR #14)
+TIPO_PANEL = {"titulo": "titulo", "rotulo": "personaje", "tarjeta_tiempo": "tiempo", "tarjeta_lugar": "lugar"}
+
+
+def a_graficos(datos: dict, huella_guion: str) -> dict:
+    """Las tarjetas en el formato que lee el panel de acabado (entender/graficos-propuestos.json,
+    docs/24-acabado-grafico.md). El panel hoy solo tiene «arriba» y «abajo»: el rótulo va abajo y las tarjetas
+    centradas, arriba, hasta que haya «centro». Lo que quedó para revisar va como «omitir», con su motivo."""
+    graficos = []
+    for t in datos["tarjetas"]:
+        motivo = t["motivo"] + (" " + t["aviso"] if t.get("aviso") else "")
+        graficos.append({"id": t["id"], "frase_id": t["frase_id"], "tipo": TIPO_PANEL[t["tipo"]], "texto": t["texto"],
+                         "inicio": t["entra_s"], "fin": round(t["entra_s"] + t["dura_s"], 2),
+                         "posicion": "abajo" if t["tipo"] == "rotulo" else "arriba",
+                         "estado": "omitir" if t["estado"] == "revisar" else "por_confirmar", "motivo": motivo[:500]})
+    return {"version": 1, "huella_guion": huella_guion, "graficos": graficos}
+
+
 # ---------------------------------------------------------------- proyecto
 def para_proyecto(carpeta: Path) -> dict:
-    """Arma y guarda tarjetas.json para un proyecto con guion y análisis."""
+    """Arma y guarda tarjetas.json (informe completo) y entender/graficos-propuestos.json (lo que lee el panel)."""
     from .. import guion as guion_mod
     from ..archivos import guardar_json
     carpeta = Path(carpeta)
@@ -284,4 +302,6 @@ def para_proyecto(carpeta: Path) -> dict:
     datos = proponer(frases, leer(ent / "mapa.json"), (leer(ent / "tomas.json") or {}).get("tomas", []),
                      leer(ent / "imagen.json") or [], leer(carpeta / "momentos_clave.json"))
     guardar_json(carpeta / "tarjetas.json", datos)
+    from ..archivos import huella
+    guardar_json(ent / "graficos-propuestos.json", a_graficos(datos, huella(carpeta / "guion.json")))
     return datos
