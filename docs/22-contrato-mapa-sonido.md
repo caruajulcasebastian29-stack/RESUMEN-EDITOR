@@ -86,3 +86,25 @@ Probado contra `mezcla.validar` de la rama `codex/mezcla-sonido`: la propuesta d
 - La línea de un personaje depende de la separación de hablantes, que a veces confunde al narrador con un
   personaje: por eso va siempre con confianza `media` o menos.
 - La emoción de cada escena sale del mapa de la historia; si falta, la música queda sin ánimo propuesto.
+
+## Cambios tras la revisión de Codex (PR #10)
+
+- **Cada sonido se mide en su pista.** Gritos, risas, llanto y quejas se miden en `entender/voz.wav`, porque
+  `sonidos.analizar` los toma de ahí. El resto se mide en `fondo.wav` (o `entender/musica.wav`). Cada momento
+  lleva `pista: "voz" | "fondo"`, y en la propuesta va como `pista_pelicula`. Si falta la pista de voces,
+  esos sonidos quedan con evidencia insuficiente y no se les atribuye un pico del fondo.
+- **El gancho lo decide la marca del guionista.** `gancho: true` del `guion.json` cuenta aunque la frase tenga
+  una sola fuente.
+- **Lo no escuchado no es silencio.** Cada escena guarda `cobertura`, la parte del tramo que el análisis escuchó
+  de verdad. Por debajo de 0,5 no se propone ambiente ni pausa, y la escena queda con evidencia insuficiente.
+  El porcentaje de música se calcula sobre lo escuchado.
+- **«Detener» no guarda nada.** La cancelación del proyecto se propaga. `mapa_sonido.json` y
+  `sonido-propuesto.json` quedan como estaban.
+- **Empalmes de Labs.** Un sonido que cruza un empalme se divide en un tramo por clip, con ids `…-1`, `…-2`.
+  Los clips congelados se saltan.
+- **Remate después de la voz.** Si el sonido fue elegido para una frase, el evento lleva `frase: <id>` y
+  `colocar: "despues_de_la_voz"`. `mezcla.validar` descarta esos campos sin error. Para usarlos, la mezcla
+  tiene que abrir la pausa al montar la voz de esa frase, no sobre un video ya cortado.
+- **El narrador encima.** En un proyecto, `voz.wav` trae también al narrador. Si el narrador habla en el tramo
+  de un grito, una risa o un llanto, no se mide el pico, porque podría ser una sílaba suya. El momento queda
+  para escucharlo antes de usarlo.
