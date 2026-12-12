@@ -50,7 +50,9 @@ class MomentosClave(unittest.TestCase):
         r = M.proponer([{"id": 1, "texto": "Tessa abre la puerta", "fuente": [0, 6], "dur_voz": 2.0,
                          "tiempos": [0.5, 1.4, 1.6, 2.0]}], tomas, vistas, {"personajes": PERSONAJES}, sonidos)
         f = r["frases"][0]
-        self.assertEqual(f["ancla"]["voz"], 0.5)     # «abre» empieza donde terminó «Tessa»
+        self.assertEqual(f["instante"]["voz"], 0.5)        # «abre» empieza donde terminó «Tessa»
+        self.assertEqual(f["instante"]["pelicula"], 2.0)   # y ahí suena la puerta
+        self.assertEqual(f["ancla"], {"inicio": 1.7, "fin": 2.9, "voz": 0.2})  # el margen previo va antes
         self.assertFalse(f["evidencia"]["voz_estimada"])
         self.assertTrue(f["cabe_en_una_toma"])
 
@@ -138,6 +140,90 @@ class MomentosClave(unittest.TestCase):
         t = M._movimiento(video, 0.0, 3.0)
         self.assertIsNotNone(t)
         self.assertAlmostEqual(t, 1.2, delta=0.15)
+
+    # ---- revisión de Codex del PR #12 (casos reproducibles)
+    def test_propuestas_en_el_formato_del_editor(self):
+        import hashlib
+        import json
+        d = Path(tempfile.mkdtemp(prefix="momentos-proy-"))
+        (d / "entender").mkdir()
+        guion = {"frases": [{"id": 1, "texto": "Tessa abre la puerta", "fuente": [10, 16]}]}
+        (d / "guion.json").write_text(json.dumps(guion), encoding="utf-8")
+        tomas, vistas = tomas_y_vistas("Una mujer rubia abre una puerta de madera.", largo=6.0, desde=10.0)
+        (d / "entender" / "tomas.json").write_text(json.dumps({"tomas": tomas}), encoding="utf-8")
+        (d / "entender" / "imagen.json").write_text(json.dumps(vistas), encoding="utf-8")
+        (d / "entender" / "mapa.json").write_text(json.dumps({"personajes": PERSONAJES, "hechos": []}),
+                                                   encoding="utf-8")
+        (d / "entender" / "sonidos.json").write_text(json.dumps(
+            {"eventos": [{"tipo": "pasos_puerta", "inicio": 12.0, "fin": 12.5}]}), encoding="utf-8")
+        M.para_proyecto(d)
+        cortes = json.loads((d / "entender" / "cortes-propuestos.json").read_text(encoding="utf-8"))
+        self.assertEqual(cortes["version"], 1)
+        self.assertEqual(cortes["huella_guion"], hashlib.sha256((d / "guion.json").read_bytes()).hexdigest())
+        e = cortes["propuestas"][0]
+        self.assertEqual(e["frase_id"], 1)
+        self.assertIsInstance(e["frase_id"], int)
+        self.assertLess(e["inicio"], e["fin"])
+        self.assertTrue(10 <= e["inicio"] and e["fin"] <= 16)           # dentro de la evidencia
+        self.assertTrue(e["inicio"] <= e["ancla_sugerida"]["inicio"])    # la acción queda dentro del tramo
+        self.assertTrue(e["motivo"])
+        self.assertTrue((d / "momentos_clave.json").is_file())          # el informe completo se conserva
+
+    def test_gancho_no_muestra_la_revelacion_al_final_de_la_toma(self):
+        # toma 69–74 s, hecho clave desde 71 s y el golpe a 71,6 s: no se marca nada desde 71 s
+        tomas = [{"n": 1, "inicio": 69.0, "fin": 74.0}]
+        vistas = [{"n": 1, "tipo": "pelicula", "descripcion": "Una mujer abre una puerta y entra.", "personajes": []}]
+        sonidos = {"eventos": [{"tipo": "pasos_puerta", "inicio": 71.6, "fin": 72.0}]}
+        mapa = {"hechos": [{"inicio": 71, "fin": 80, "importancia": 5}]}
+        r = M.proponer([{"id": 1, "texto": "Pero ella abre la puerta.", "fuente": [69, 74], "gancho": True,
+                         "dur_voz": 1.6}], tomas, vistas, mapa, sonidos, dur_pelicula=200.0)
+        f = r["frases"][0]
+        self.assertIsNone(f["evidencia"]["sonido"])                     # el golpe de la revelación no cuenta
+        if f.get("ancla"):
+            self.assertLessEqual(f["ancla"]["fin"], 71.0)
+        if f.get("corte"):
+            self.assertLessEqual(f["corte"][1], 71.0)
+        self.assertLessEqual(f["toma"]["fin"], 71.0)
+
+    def test_negacion_no_marca_la_accion(self):
+        tomas, vistas = tomas_y_vistas("Un hombre abre una puerta.", largo=4.0)
+        sonidos = {"eventos": [{"tipo": "pasos_puerta", "inicio": 1.5, "fin": 2.0}]}
+        personajes = [{"nombre": "Ana", "aspecto": "mujer morena de cabello corto"}]
+        for texto in ("Ana no abre la puerta.", "Ana intenta abrir la puerta.", "Si Ana abre la puerta, se acaba todo."):
+            f = M.proponer([{"id": 1, "texto": texto, "fuente": [0, 4], "dur_voz": 2.0}], tomas, vistas,
+                           {"personajes": personajes}, sonidos)["frases"][0]
+            self.assertTrue(f["evidencia_insuficiente"], texto)
+            self.assertIsNone(f.get("ancla"), texto)
+            self.assertNotIn("corte", f, texto)
+
+    def test_quien_hace_la_accion(self):
+        # puerta + ruido, pero la toma muestra a un hombre y la frase habla de Ana: candidato, no prueba
+        tomas, vistas = tomas_y_vistas("Un hombre abre una puerta.", largo=4.0)
+        sonidos = {"eventos": [{"tipo": "pasos_puerta", "inicio": 1.5, "fin": 2.0}]}
+        personajes = [{"nombre": "Ana", "aspecto": "morena de cabello corto"}]
+        f = M.proponer([{"id": 1, "texto": "Ana abre la puerta.", "fuente": [0, 4], "dur_voz": 2.0}], tomas, vistas,
+                       {"personajes": personajes}, sonidos)["frases"][0]
+        self.assertEqual(f["confianza"], "media")
+        self.assertIn("quién hace la acción", f["aviso"])
+
+    def test_tiempos_incompletos_siguen_siendo_estimados(self):
+        tomas, vistas = tomas_y_vistas("Una mujer rubia abre una puerta.", largo=6.0)
+        sonidos = {"eventos": [{"tipo": "pasos_puerta", "inicio": 2.0, "fin": 2.5}]}
+        f = M.proponer([{"id": 1, "texto": "Tessa abre la puerta", "fuente": [0, 6], "dur_voz": 2.0,
+                         "tiempos": [0.7]}], tomas, vistas, {"personajes": PERSONAJES}, sonidos)["frases"][0]
+        self.assertTrue(f["evidencia"]["voz_estimada"])
+
+    def test_el_golpe_cae_con_el_verbo(self):
+        # verbo medido a 0,50 s y golpe a 2,00 s: en el montaje el golpe tiene que sonar a 0,50 s, no a 0,80 s
+        tomas, vistas = tomas_y_vistas("Una mujer rubia abre una puerta.", largo=6.0)
+        sonidos = {"eventos": [{"tipo": "pasos_puerta", "inicio": 2.0, "fin": 2.5}]}
+        f = M.proponer([{"id": 1, "texto": "Tessa abre la puerta", "fuente": [0, 6], "dur_voz": 2.0,
+                         "tiempos": [0.5, 1.4, 1.6, 2.0]}], tomas, vistas, {"personajes": PERSONAJES},
+                       sonidos)["frases"][0]
+        a = f["ancla"]
+        desde = a["inicio"] - a["voz"]                     # segundo de la película al empezar la voz
+        self.assertAlmostEqual(desde + f["instante"]["voz"], f["instante"]["pelicula"], places=2)
+        self.assertAlmostEqual(desde + 0.5, 2.0, places=2)
 
 
 if __name__ == "__main__":
