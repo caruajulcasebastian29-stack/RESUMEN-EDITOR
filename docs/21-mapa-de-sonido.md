@@ -36,3 +36,15 @@ normalizado de Labs para paquetes. Se puede copiar desde el panel.
 Pruebas cortas de diálogo con remate, acción muda y escena donde importa el
 audio original. El mapa de película se vuelve a ubicar al cambiar la voz.
 Las películas completas se comprueban en la última partida.
+
+Si el mismo momento aparece en varios cortes, `frase_id` identifica la frase
+del montaje donde debe sonar. `tipo: "dialogo"` indica que se necesita audio
+limpio de la película con ese diálogo. Las voces separadas del resumen pueden
+contener al narrador anterior.
+
+La mezcla mantiene útil la parte de un efecto cuyo inicio sigue en el video.
+Si coincide con la narración, lo deja señalado para abrir una pausa al editar
+la escena. Desplazar solo el sonido cambiaría el momento en que se oye respecto
+a la imagen. Se aplica un fundido según la pista y se repite la música corta con
+un fundido cruzado. El MP4 se normaliza con objetivo de −14 LUFS y se mide
+después de codificar. Las cuatro pistas WAV quedan separadas para edición.

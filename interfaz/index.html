@@ -950,6 +950,7 @@ function agregarSonido(datos = {}) {
   const fila = document.createElement("fieldset");
   const id = datos.id || ("momento-" + Date.now() + "-" + $("#sonido-momentos").childElementCount);
   fila.dataset.id = id;
+  if (datos.tipo) fila.dataset.tipo = datos.tipo;
   const titulo = document.createElement("legend");
   titulo.textContent = "Momento en la película";
   fila.append(titulo);
@@ -967,16 +968,16 @@ function agregarSonido(datos = {}) {
   opcion("estado", "Decisión", {por_confirmar:"Por confirmar", usar:"Usar", omitir:"Omitir"},
          datos.estado || "por_confirmar");
   for (const [campo, etiqueta] of [["inicio", "Desde (s)"], ["fin", "Hasta (s)"],
-                                   ["desde", "Desde en archivo de fondo (s)"], ["motivo", "Motivo"]]) {
+                                   ["desde", "Desde en archivo de fondo (s)"], ["frase_id", "Frase del montaje (opcional)"], ["motivo", "Motivo"]]) {
     const label = document.createElement("label");
     const input = document.createElement("input");
     input.setAttribute("aria-label", etiqueta);
     input.dataset.campo = campo;
     if (campo !== "motivo") {
       input.type = "number";
-      input.min = "0";
-      input.step = ".001";
-      input.required = true;
+      input.min = campo === "frase_id" ? "1" : "0";
+      input.step = campo === "frase_id" ? "1" : ".001";
+      input.required = campo !== "frase_id";
     }
     input.value = datos[campo] ?? (campo === "desde" ? 0 : "");
     label.append(etiqueta + " ", input);
@@ -997,7 +998,7 @@ async function pintarSonido(nombre) {
   if (nombre !== actual || !d?.listo) return;
   sonido = d;
   $("#panel-sonido").classList.remove("oculto");
-  $("#sonido-origen").textContent = d.labs ? "Para usar sonido original, carga el audio de la misma copia de la película." : "";
+  $("#sonido-origen").textContent = d.labs ? "Para usar sonido original, carga el audio de la misma copia de la película." : "Se usa la pista sin narración del proyecto si está disponible.";
   $("#sonido-archivos").textContent = Object.entries(d.pistas).filter(([,v]) => v)
     .map(([p,v]) => NOMBRE_SONIDO[p] + " · " + v.nombre).join(" | ");
   for (const id of ["sonido-guardar", "sonido-agregar", "sonido-mezclar", "sonido-json"])
@@ -1036,6 +1037,11 @@ async function pintarSonido(nombre) {
     firmaResultadoSonido = resultado;
     const zona = $("#sonido-resultado");
     zona.replaceChildren();
+    if (Number.isFinite(d.resultado.niveles?.lufs)) {
+      const nivel = document.createElement("p");
+      nivel.textContent = `Sonoridad medida ${d.resultado.niveles.lufs.toFixed(1)} LUFS · pico ${d.resultado.niveles.pico_dbtp.toFixed(1)} dBTP`;
+      zona.append(nivel);
+    }
     for (const [i, archivo] of (d.resultado.archivos || []).entries()) {
       const url = `/api/proyectos/${encodeURIComponent(nombre)}/archivo/${archivo.split("/").map(encodeURIComponent).join("/")}`;
       if (i === 0) {
@@ -1071,7 +1077,7 @@ async function guardarSonido(nombre, mapa) {
 }
 function leerMapaSonido() {
   const eventos = [...$("#sonido-momentos").children].map(fila => {
-    const datos = {id:fila.dataset.id};
+    const datos = {id:fila.dataset.id, tipo:fila.dataset.tipo};
     for (const c of fila.querySelectorAll("[data-campo]")) datos[c.dataset.campo] = c.type === "number" ? c.valueAsNumber : c.value;
     return datos;
   });
