@@ -49,6 +49,9 @@ CLAVE = {
     "aplausos_o_publico": ("aplausos o público", "da la reacción de la gente"),
 }
 SECUNDARIOS = {"suspiro_o_queja", "efecto_comico", "animal", "auto", "pasos_puerta"}
+# sonidos.analizar toma estos grupos de la pista de voces (entender/voz.wav), no del fondo
+DE_LA_VOZ = {"grito", "risa", "llanto", "suspiro_o_queja"}
+COBERTURA_MIN = 0.5  # parte de la escena que el análisis escuchó de verdad para afirmar «sin música»
 DIALOGO_MAX_PALABRAS = 12
 DIALOGO_MAX_S = 4.0
 DEJAR_SONAR_MAX_S = 3.0
@@ -111,13 +114,22 @@ def _confianza(fuerza: float, salto: float | None) -> str:
     return "media" if fuerza >= 0.5 else "baja"
 
 
-def momentos(sonidos: dict, palabras: dict | None, dur: float, db: np.ndarray | None = None) -> list[dict]:
+def momentos(sonidos: dict, palabras: dict | None, dur: float, db: np.ndarray | None = None,
+             db_voz: np.ndarray | None = None) -> list[dict]:
+    """db: niveles del fondo (sin voces); db_voz: niveles de la pista de voces. Cada sonido se mide en la pista
+    donde lo oyó el análisis: gritos, risas, llanto y quejas en la de voces (sonidos.analizar los toma de ahí)."""
     salida = []
+    narrador = [t for t in (palabras or {}).get("tramos", []) if t.get("hablante", "narrador") == "narrador"]
     for e in sonidos.get("eventos", []):
         tipo = e["tipo"]
         if tipo not in CLAVE and tipo not in SECUNDARIOS:
             continue
-        g = _golpe(db, e["inicio"], e["fin"]) if db is not None else None
+        pista = "voz" if tipo in DE_LA_VOZ else "fondo"
+        niveles = db_voz if pista == "voz" else db
+        # en un proyecto, voz.wav también trae al narrador: si habla en ese tramo, la mayor subida de volumen
+        # puede ser una sílaba suya y no el grito. Ahí no se mide el pico; se escucha antes de usarlo.
+        tapado = pista == "voz" and _solape(e["inicio"], e["fin"], narrador) > 0.2
+        g = _golpe(niveles, e["inicio"], e["fin"]) if niveles is not None and not tapado else None
         inicio = g[0] if g else float(e["inicio"])
         salto = g[1] if g else None
         fuerza = float(e.get("fuerza", 0))
@@ -126,14 +138,20 @@ def momentos(sonidos: dict, palabras: dict | None, dur: float, db: np.ndarray | 
             conf = "media"  # útiles, pero rara vez necesarios
         elif tipo in SECUNDARIOS:
             conf = "baja"
+        sin_su_pista = pista == "voz" and (niveles is None or tapado)
+        if sin_su_pista:
+            conf = "baja"  # sin la pista de voces no se puede atribuir el pico: se escucha antes
         que, motivo = CLAVE.get(tipo, (tipo.replace("_", " "), "es sonido de ambiente de la escena"))
-        salida.append({
-            "tipo": "dejar_sonar", "que": tipo, "inicio": round(inicio, 2),
-            "fin": round(min(dur, inicio + min(DEJAR_SONAR_MAX_S, max(0.6, e["fin"] - inicio))), 2),
-            "motivo": f"Se oye {que} en la película: {motivo}.",
-            "evidencia": {"modelo": round(fuerza, 2), "sube_db": salto, "en_corte": e.get("en_corte"),
-                          "fuente": "fondo.wav" if g else "sonidos.json"},
-            "confianza": conf, "evidencia_insuficiente": conf == "baja"})
+        m = {"tipo": "dejar_sonar", "que": tipo, "pista": pista, "inicio": round(inicio, 2),
+             "fin": round(min(dur, inicio + min(DEJAR_SONAR_MAX_S, max(0.6, e["fin"] - inicio))), 2),
+             "motivo": f"Se oye {que} en la película: {motivo}.",
+             "evidencia": {"modelo": round(fuerza, 2), "sube_db": salto, "en_corte": e.get("en_corte"),
+                           "fuente": ("voz.wav" if pista == "voz" else "fondo.wav") if g else "sonidos.json"},
+             "confianza": conf, "evidencia_insuficiente": conf == "baja"}
+        if sin_su_pista:
+            m["aviso"] = ("El narrador habla encima: escucharlo antes de usarlo." if tapado else
+                          "No está la pista de voces: escucharlo antes de usarlo.")
+        salida.append(m)
     for t in (palabras or {}).get("tramos", []):
         if t.get("hablante", "narrador") == "narrador":
             continue
@@ -148,6 +166,7 @@ def momentos(sonidos: dict, palabras: dict | None, dur: float, db: np.ndarray | 
             "evidencia": {"hablante": t.get("hablante"), "palabras": n, "fuente": "palabras.json"},
             # la separación de hablantes a veces se equivoca: se escucha antes de usar
             "confianza": "baja" if groseria else "media", "evidencia_insuficiente": groseria, "voz_de_pelicula": True,
+            "pista": "voz",
             **({"aviso": "Tiene una grosería: escucharla antes de dejarla en un video de YouTube."} if groseria else {})})
     salida.sort(key=lambda m: m["inicio"])
     for i, m in enumerate(salida, 1):
@@ -179,6 +198,7 @@ def _solape(a: float, b: float, tramos) -> float:
 def escenas(hechos: list[dict], musica: list[dict], momentos_: list[dict], sonidos: dict, dur: float) -> list[dict]:
     """Una decisión de fondo por hecho de la historia (o por tramos de 30 s si no hay hechos)."""
     base = hechos or [{"inicio": float(a), "fin": float(min(dur, a + 30.0))} for a in np.arange(0, dur, 30.0)]
+    medidos = [{"inicio": s["t"], "fin": s["t"] + 1} for s in sonidos.get("por_segundo", [])]
     con_musica = [{"inicio": s["t"], "fin": s["t"] + 1} for s in sonidos.get("por_segundo", []) if s.get("musica")]
     salida = []
     for h in base:
@@ -186,12 +206,19 @@ def escenas(hechos: list[dict], musica: list[dict], momentos_: list[dict], sonid
         emo = _emocion(h)
         quiere = ANIMO_PARA.get(emo, [])
         propia = [m for m in musica if m["animo"] in quiere and _solape(a, b, [m]) >= min(4.0, (b - a) / 2)]
-        musica_en = _solape(a, b, con_musica) / max(1e-6, b - a)
-        item = {"inicio": round(a, 2), "fin": round(b, 2), "emocion": emo or None, "evidencia_insuficiente": False}
+        cobertura = min(1.0, _solape(a, b, medidos) / max(1e-6, b - a))
+        musica_en = _solape(a, b, con_musica) / max(1e-6, _solape(a, b, medidos))  # sobre lo escuchado
+        item = {"inicio": round(a, 2), "fin": round(b, 2), "emocion": emo or None, "cobertura": round(cobertura, 2),
+                "evidencia_insuficiente": False}
         if propia:
             item.update(fondo="musica_original", animo=propia[0]["animo"],
                         motivo=f"La película ya tiene música {propia[0]['animo']} aquí y la escena es de {emo}: "
                                "conviene usar la suya.")
+        elif emo in SUSPENSO and cobertura < COBERTURA_MIN:
+            # sin escuchar la escena no se puede afirmar que no tenga música: no se propone pausa
+            item.update(fondo="musica_nueva", animo=quiere[0], evidencia_insuficiente=True,
+                        motivo=f"Escena de {emo}, pero el análisis solo escuchó el {cobertura:.0%} del tramo: no se "
+                               "sabe si la película ya tiene música; escucharla antes de decidir ambiente y pausa.")
         elif emo in SUSPENSO and musica_en < 0.3:
             item.update(fondo="ambiente", animo=None, pausa_antes_del_golpe=True,
                         motivo="Escena de suspenso casi sin música en la película: mejor su ambiente bajo la voz "
@@ -219,12 +246,12 @@ def _revela(m: dict, hechos: list[dict], dur: float) -> bool:
 
 
 def por_frase(frases: list[dict], momentos_: list[dict], escenas_: list[dict], hechos: list[dict], dur: float) -> list[dict]:
-    """frases: [{"id", "fuente": [a, b], "fuentes": [[a, b], …] (gancho) o None, "pausa": bool}]."""
+    """frases: [{"id", "fuente": [a, b], "fuentes": [[a, b], …] o None, "pausa": bool, "gancho": bool}]."""
     orden = {"alta": 0, "media": 1, "baja": 2}
     salida = []
     for f in frases:
         tramos = [tuple(x) for x in (f.get("fuentes") or [f["fuente"]])]
-        gancho = len(tramos) > 1
+        gancho = bool(f.get("gancho")) or len(tramos) > 1  # la marca del guionista manda
         usar, descartar = [], []
         for m in (m for m in momentos_ if any(a <= m["inicio"] < b for a, b in tramos)):
             if gancho and _revela(m, hechos, dur):
@@ -257,7 +284,7 @@ def por_frase(frases: list[dict], momentos_: list[dict], escenas_: list[dict], h
 
 # ---------------------------------------------------------------- todo junto
 def armar(sonidos: dict | None, palabras: dict | None, dur: float, mapa: dict | None = None,
-          fondo: Path | None = None, frases: list[dict] | None = None) -> dict:
+          fondo: Path | None = None, frases: list[dict] | None = None, voz: Path | None = None) -> dict:
     avisos = []
     if not sonidos:
         avisos.append("No hay análisis de sonidos: no se proponen sonidos de la película.")
@@ -266,10 +293,14 @@ def armar(sonidos: dict | None, palabras: dict | None, dur: float, mapa: dict | 
     if db is None:
         avisos.append("No está el sonido de la película sin narración (fondo.wav): los golpes se ubican al "
                       "segundo y sin medir el volumen.")
+    db_voz = _niveles(Path(voz)) if voz is not None and Path(voz).is_file() else None
+    if db_voz is None:
+        avisos.append("No está la pista de voces de la película (voz.wav): gritos, risas y llanto quedan para "
+                      "escuchar antes de usarlos.")
     hechos = sorted((mapa or {}).get("hechos", []), key=lambda h: h["inicio"])
     if not hechos:
         avisos.append("No hay mapa de la historia: las escenas se toman de 30 en 30 s y sin emoción.")
-    ms = momentos(sonidos, palabras, dur, db)
+    ms = momentos(sonidos, palabras, dur, db, db_voz)
     mo = musica_original(sonidos)
     es = escenas(hechos, mo, ms, sonidos, dur)
     datos = {"version": VERSION, "duracion": round(dur, 2), "fondo_medido": db is not None,
@@ -290,14 +321,17 @@ def _a_pelicula(t: float, clips: list[dict] | None) -> tuple[float, int | None] 
     return None
 
 
-def _tramo(a: float, b: float, clips: list[dict] | None) -> tuple[float, float] | None:
-    ini = _a_pelicula(a, clips)
-    if ini is None:
-        return None
+def _tramos(a: float, b: float, clips: list[dict] | None) -> list[tuple[float, float]]:
+    """[a, b] del resumen → tramos de la película. Si cruza un empalme de Labs, un tramo por clip (los congelados
+    no tienen sonido propio y se saltan)."""
     if not clips:
-        return a, b
-    c = clips[ini[1]]
-    return ini[0], c["pelicula"][0] + min(b, c["fin"]) - c["inicio"]  # no cruza a otro clip
+        return [(a, b)]
+    salida = []
+    for c in clips:
+        x, y = max(a, c["inicio"]), min(b, c["fin"])
+        if y > x and not c.get("congelado"):
+            salida.append((c["pelicula"][0] + x - c["inicio"], c["pelicula"][0] + y - c["inicio"]))
+    return salida
 
 
 def a_propuesta(datos: dict, huella: str, clips: list[dict] | None = None) -> dict:
@@ -306,16 +340,23 @@ def a_propuesta(datos: dict, huella: str, clips: list[dict] | None = None) -> di
     activarlo a mano si sirve."""
     eventos = []
 
-    def poner(clave, pista, a, b, motivo, estado="por_confirmar"):
-        t = _tramo(a, b, clips)
-        if t and t[1] - t[0] >= 0.2:
-            eventos.append({"id": clave, "pista": pista, "inicio": round(t[0], 3), "fin": round(t[1], 3),
-                            "motivo": motivo, "estado": estado})
+    def poner(clave, pista, a, b, motivo, estado="por_confirmar", **extra):
+        partes = [t for t in _tramos(a, b, clips) if t[1] - t[0] >= 0.2]
+        for i, t in enumerate(partes, 1):
+            nota = f" Cruza un empalme del resumen: parte {i} de {len(partes)}." if len(partes) > 1 else ""
+            eventos.append({"id": clave + (f"-{i}" if len(partes) > 1 else ""), "pista": pista,
+                            "inicio": round(t[0], 3), "fin": round(t[1], 3), "motivo": motivo + nota,
+                            "estado": estado, **extra})
+    # a qué frase va cada sonido elegido: la mezcla lo coloca en la pausa después de esa voz
+    destino = {f["dejar_sonar"]["n"]: f["id"] for f in datos.get("frases", []) if f.get("dejar_sonar")}
     for m in datos["momentos"]:
         conf = f" (confianza {m['confianza']})"
+        extra = {"pista_pelicula": m.get("pista", "fondo")}
+        if m["n"] in destino:
+            extra.update(frase=destino[m["n"]], colocar="despues_de_la_voz")
         poner(f"m{m['n']}-{m['que']}", "original", m["inicio"], m["fin"],
               m["motivo"] + conf + (" " + m["aviso"] if m.get("aviso") else ""),
-              "omitir" if m["evidencia_insuficiente"] else "por_confirmar")
+              "omitir" if m["evidencia_insuficiente"] else "por_confirmar", **extra)
     por_n = {m["n"]: m for m in datos["momentos"]}
     for k, e in enumerate(datos["escenas"], 1):
         if e["evidencia_insuficiente"]:
@@ -351,13 +392,21 @@ def para_proyecto(carpeta: Path, aviso=None) -> dict:
         try:
             sonidos = S.analizar(carpeta / "origen.mp4", ent, tomas, dur, aviso)
         except Exception as e:  # sin el modelo de sonidos, el mapa sale igual, con evidencia insuficiente
+            from ..proyecto import Cancelado
+            if isinstance(e, Cancelado):
+                raise  # Jhon pulsó «Detener»: no se guarda nada y queda el último mapa completo
             sonidos = None
             print(f"[aviso] mapa de sonido sin etiquetas de sonido: {e!r}", flush=True)
     frases = None
     if (carpeta / "guion.json").is_file():
         _, fs = guion_mod.cargar(carpeta / "guion.json")
-        frases = [{"id": f.id, "fuente": list(f.fuente), "fuentes": f.fuentes, "pausa": f.pausa} for f in fs]
-    datos = armar(sonidos, palabras, dur, mapa, carpeta / "fondo.wav", frases)
+        # la marca «gancho» la escribe el guionista en el JSON y Frase no la guarda: se lee aparte
+        crudo = leer(carpeta / "guion.json").get("frases", [])
+        ganchos = {fr.get("id", i) for i, fr in enumerate(crudo, 1) if fr.get("gancho")}
+        frases = [{"id": f.id, "fuente": list(f.fuente), "fuentes": f.fuentes, "pausa": f.pausa,
+                   "gancho": f.id in ganchos} for f in fs]
+    fondo = carpeta / "fondo.wav" if (carpeta / "fondo.wav").is_file() else ent / "musica.wav"
+    datos = armar(sonidos, palabras, dur, mapa, fondo, frases, ent / "voz.wav")
     guardar_json(carpeta / "mapa_sonido.json", datos)
     # la misma propuesta en el formato que importa la mezcla; la huella es la que pide mezcla.fuente()
     from ..archivos import huella
