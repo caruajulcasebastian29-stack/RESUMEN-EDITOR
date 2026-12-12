@@ -27,7 +27,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from . import guion as guion_mod
-from . import animacion, archivos, limpieza, lotes, montaje
+from . import ajuste_cortes, animacion, archivos, limpieza, lotes, montaje
 from .config import estilo
 
 DATOS = Path(os.environ.get("RESUMEN_EDITOR_DATOS", Path.home() / "Documents" / "Resumen Editor"))
@@ -73,6 +73,7 @@ class Proyecto:
         self._hilo: threading.Thread | None = None
         self._parar = threading.Event()
         self.trabajo_fish = False
+        self.trabajo_vista_corte = False
         self.guardia = threading.Lock()
 
     @property
@@ -86,7 +87,7 @@ class Proyecto:
     def detener(self) -> None:
         if self.trabajando:
             self._parar.set()
-            if self.trabajo_fish:
+            if self.trabajo_fish or self.trabajo_vista_corte:
                 return
             self.guardar_estado(mensaje="Pausando… (termina el paso que está haciendo y se guarda)")
 
@@ -221,8 +222,9 @@ class Proyecto:
         return Elector(self.leer("entender/tomas.json")["tomas"], self.leer("entender/imagen.json", []),
                         self.leer("entender/diagnostico.json", {}), manual(), excluidos=excluidos)
 
-    def montar(self, solo: set[int] | None = None, *, voz_externa=False, avance=None, avisos_lotes=None) -> None:
-        self.guardar_estado(paso="montaje", mensaje="Armando el video…", progreso=0, montaje_pendiente=True)
+    def montar(self, solo: set[int] | None = None, *, voz_externa=False, avance=None, avisos_lotes=None, vista=None) -> None:
+        if vista is None:
+            self.guardar_estado(paso="montaje", mensaje="Armando el video…", progreso=0, montaje_pendiente=True)
         limp = self.leer("limpieza.json")
         excluidos = [x for x in limp["excluidos"] if not x.get("desmarcado")]
         fondo = self.dir / "fondo.wav"
@@ -233,6 +235,9 @@ class Proyecto:
         paquete = self.leer("paquete-labs.json")
         fuente = self.dir / "cortes-mudos.mp4" if paquete else self.origen
         fondo = fondo if not paquete and fondo.exists() else None
+        pista_pelicula = self.dir / "sonido/original.audio"
+        audio_pausa = pista_pelicula if pista_pelicula.is_file() else fondo
+        clips_labs = paquete["clips"] if paquete else None
         recursos_mapache = {}
         if opciones["mostrar_mapache"]:
             for nombre in ("giro", "interpretacion", "reacciones", "set"):
@@ -246,8 +251,13 @@ class Proyecto:
         partes = []
         piezas = []
         recalcular = False
+        ajustes_corte = self.leer("ajustes-cortes.json", {})
+        avisos_lotes = dict(avisos_lotes or {})
         for i, f in enumerate(frases):
             self.revisar_parada()
+            if vista and vista[0] != f.id:
+                continue
+            trabajo = vista[2] if vista else self.dir / "trabajo"
             pieza = self.dir / "trabajo" / f"frase_{f.id:03d}.mp4"
             hecha = self.dir / "trabajo" / f"frase_{f.id:03d}.json"
             audio = self.dir / "trabajo" / f"audio_{f.id:03d}.wav"
@@ -263,16 +273,41 @@ class Proyecto:
                     raise ValueError(f"La voz de la frase {f.id} cambió. Vuelve a confirmar su momento imprescindible.")
                 firma["ancla"] = f.ancla
             cache = self._registro(f"trabajo/{hecha.name}")
-            if (not recalcular and pieza.is_file() and cache.get("firma") == firma
+            ajuste = vista[1] if vista else ajustes_corte.get(str(f.id))
+            if ajuste and voz_externa:
+                dur = voz_final["cuadros"] / montaje.FPS
+                try:
+                    _, pausa = ajuste_cortes.resolver(f, ajuste, dur, excluidos, audio_pausa, montaje.FPS)
+                    if pausa:
+                        ajuste_cortes.segundo_audio(pausa[0], pausa[1], clips_labs)
+                except ValueError as problema:
+                    avisos_lotes[f.id] = [*avisos_lotes.get(f.id, []),
+                                          str(problema) + " Revisa el corte ajustado con la voz final."]
+                    ajuste = None
+            if ajuste:
+                firma["ajuste_corte"] = ajuste
+                if ajuste.get("pausa") and audio_pausa:
+                    firma["audio_pausa"] = archivos.huella(audio_pausa)
+            previo = cache.get("firma", {})
+            solo_ajuste = (bool(ajuste) and bool(cache.get("azar"))
+                           and {k: v for k, v in firma.items() if k not in {"ajuste_corte", "audio_pausa"}} ==
+                               {k: v for k, v in previo.items() if k not in {"ajuste_corte", "audio_pausa"}})
+            if (not vista and not recalcular and pieza.is_file() and previo == firma
                     and cache.get("sha256") == archivos.huella(pieza) and audio.is_file()
                     and cache.get("pcm_sha256") == archivos.huella(audio) and not (solo and f.id in solo)):
                 elector.usadas.update(cache["usadas"])
                 elector.azar.setstate((3, tuple(cache["azar"]), None))
             else:
-                recalcular = True
-                montaje.montar_frase(f, voz, fuente, [], excluidos, limp["logo"], tam, self.dir / "trabajo", fondo,
+                recalcular = recalcular or not solo_ajuste
+                if solo_ajuste:
+                    elector.usadas.update(cache["usadas"])
+                    elector.azar.setstate((3, tuple(cache["azar"]), None))
+                montaje.montar_frase(f, voz, fuente, [], excluidos, limp["logo"], tam, trabajo, fondo,
                                      elector=elector, mapache=opciones["mostrar_mapache"], firma=firma,
-                                     limites=registro_voz.get("limites"), voz_final=voz_final)
+                                     limites=registro_voz.get("limites"), voz_final=voz_final, ajuste=ajuste,
+                                     audio_pausa=audio_pausa, clips_labs=clips_labs)
+                if vista:
+                    return
                 cache = self._registro(f"trabajo/{hecha.name}")
             partes.append(pieza)
             piezas.append((pieza, audio, round(cache["dur"] * montaje.FPS)))
@@ -280,6 +315,8 @@ class Proyecto:
             self.guardar_estado(progreso=progreso)
             if avance:
                 avance(f"Montando frase {i + 1} de {len(frases)}…", progreso)
+        if vista:
+            raise ValueError("Esa frase ya no está en el guion.")
         self.revisar_parada()
         montaje.unir_resumen(piezas, self.dir / "resumen.mp4", self.revisar_parada)
         self.revisar()
@@ -320,15 +357,19 @@ class Proyecto:
             dur = sum(durs[i] for i in g)
             archivo = f"lote_{n:02d}.mp4"
             salida = self.dir / "trabajo" / archivo
-            montaje.unir([partes[i] for i in g], salida)
-            if anteriores_huellas and salida.is_file():
-                huellas_nuevas[tuple(ids)] = archivos.huella(salida)
             firma = {"piezas": [firmas[i] for i in g],
                      "entrada": firmas[g[0] - 1] if g[0] else None,
                      "salida": firmas[g[-1] + 1] if g[-1] + 1 < len(partes) else None}
+            previo = anteriores.get(tuple(ids), {})
+            if (previo.get("archivo") != archivo or previo.get("firma", {}).get("piezas") != firma["piezas"]
+                    or not salida.is_file() or previo.get("archivo_sha256") != archivos.huella(salida)):
+                montaje.unir([partes[i] for i in g], salida)
+            huella_lote = archivos.huella(salida) if salida.is_file() else None
+            if anteriores_huellas and huella_lote:
+                huellas_nuevas[tuple(ids)] = huella_lote
             alertas = [f"Frase {i} · {aviso}" for i in ids for aviso in (avisos or {}).get(i, [])]
             datos.append({"n": n, "frases": ids, "inicio": round(t, 2), "dur": round(dur, 2),
-                          "archivo": archivo, "firma": firma, "avisos": alertas})
+                          "archivo": archivo, "archivo_sha256": huella_lote, "firma": firma, "avisos": alertas})
             t += dur
         orden_anterior = list(anteriores)
         for indice, lote in enumerate(datos):

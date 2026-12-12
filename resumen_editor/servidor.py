@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
@@ -18,7 +19,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
-from . import archivos, fish, laboratorio, proyecto as P
+from . import ajuste_cortes, archivos, fish, laboratorio, proyecto as P
 from .config import RAIZ
 from .guion import validar_ancla
 from .turno import TURNO as _turno, turno
@@ -392,6 +393,120 @@ def marcar_fish(nombre: str, n: int, edicion: str = Form(...), ok: bool = Form(.
         if not any(l["n"] == n for l in final.leer("lotes.json", [])):
             raise HTTPException(404, "Ese lote no existe en la voz final.")
         final.marcar_lote(n, ok, comentario)
+    return {"ok": True}
+
+
+def _corte_disponible(p):
+    estado = p.estado()
+    if p.trabajando or ((ex := _exportes.get(p.dir.name)) and ex["hilo"].is_alive()):
+        raise HTTPException(409, "Espera a que termine el trabajo actual.")
+    if estado.get("paso") != "lotes" or estado.get("montaje_pendiente"):
+        raise HTTPException(409, "Termina el montaje antes de revisar un corte.")
+
+
+@app.get("/api/proyectos/{nombre}/cortes")
+def ver_ajustes_cortes(nombre: str):
+    p = _p(nombre)
+    vista = p._registro("ajuste-vista.json")
+    if vista.get("estado") in {"preparando", "aplicando"} and not p.trabajando:
+        vista = dict(vista, estado="interrumpido", mensaje="El trabajo se interrumpió. Prepara el corte otra vez.")
+    return {"vista": vista, "ajustes": p.leer("ajustes-cortes.json", {}),
+            "propuestas": ajuste_cortes.propuestas(p), "ocupado": p.trabajando,
+            "audio_original": p._registro("sonido/original.json"),
+            "requiere_audio": (p.dir / "paquete-labs.json").is_file() or not (p.dir / "fondo.wav").is_file()}
+
+
+@app.post("/api/proyectos/{nombre}/cortes/audio")
+def cargar_audio_corte(nombre: str, audio: UploadFile = File(...)):
+    p = _p(nombre)
+    with p.guardia:
+        _corte_disponible(p)
+        try:
+            duracion, huella = ajuste_cortes.guardar_audio(p, audio.file)
+            p.escribir("sonido/original.json", {"nombre": Path((audio.filename or "Audio").replace("\\", "/")).name,
+                                               "duracion": duracion, "huella": huella})
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            raise HTTPException(422, "Selecciona el audio limpio de la misma copia de la película.") from error
+    return {"ok": True}
+
+
+@app.post("/api/proyectos/{nombre}/cortes/{numero}/vista")
+def previsualizar_corte(nombre: str, numero: int, datos: dict):
+    p = _p(nombre)
+    with p.guardia:
+        _corte_disponible(p)
+        if not any(f.get("id") == numero for f in p.leer("guion.json")["frases"]):
+            raise HTTPException(404, "Esa frase ya no existe.")
+        try:
+            ajuste = ajuste_cortes.validar(datos)
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
+        anterior = p._registro("ajuste-vista.json").get("revision")
+        revision = uuid4().hex
+        carpeta = p.dir / "vista-cortes" / revision
+        p.escribir("ajuste-vista.json", dict(estado="preparando", numero=numero, revision=revision,
+                                           ajuste=ajuste, mensaje="Preparando solo esta frase…"))
+        p._parar.clear()
+
+        def trabajo():
+            try:
+                firma = ajuste_cortes.firma_vista(p, numero)
+                ajustes = P.ajustes()
+                p.montar(vista=(numero, ajuste, carpeta))
+                p.revisar_parada()
+                p.escribir("ajuste-vista.json", dict(estado="lista", numero=numero, revision=revision, ajuste=ajuste,
+                                                   firma=firma, tamano=ajustes["tamano"], mapache=ajustes["mostrar_mapache"],
+                                                   video=f"vista-cortes/{revision}/frase_{numero:03d}.mp4"))
+            except P.Cancelado:
+                p.escribir("ajuste-vista.json", dict(estado="interrumpido", numero=numero, ajuste=ajuste,
+                                                   mensaje="Vista detenida. Puedes prepararla otra vez."))
+                shutil.rmtree(carpeta, ignore_errors=True)
+            except Exception as error:
+                p.escribir("ajuste-vista.json", dict(estado="error", numero=numero, ajuste=ajuste, mensaje=str(error)))
+                shutil.rmtree(carpeta, ignore_errors=True)
+            finally:
+                p.trabajo_vista_corte = False
+                if anterior:
+                    shutil.rmtree(p.dir / "vista-cortes" / anterior, ignore_errors=True)
+        p.trabajo_vista_corte = True
+        p._hilo = threading.Thread(target=trabajo, daemon=True)
+        p._hilo.start()
+    return {"ok": True}
+
+
+@app.post("/api/proyectos/{nombre}/cortes/{numero}/aplicar")
+def aplicar_corte(nombre: str, numero: int, datos: dict):
+    p = _p(nombre)
+    with p.guardia:
+        _corte_disponible(p)
+        vista = p._registro("ajuste-vista.json")
+        cfg = P.ajustes()
+        if (vista.get("estado") != "lista" or vista.get("revision") != datos.get("revision")
+                or vista.get("numero") != numero or vista["tamano"] != cfg["tamano"]
+                or vista["mapache"] != cfg["mostrar_mapache"]):
+            raise HTTPException(409, "Prepara y revisa una vista actual de esta frase antes de aplicarla.")
+        p.escribir("ajuste-vista.json", dict(vista, estado="aplicando", mensaje="Aplicando el corte revisado…"))
+        p._parar.clear()
+
+        def trabajo():
+            try:
+                if ajuste_cortes.firma_vista(p, numero) != vista["firma"]:
+                    raise ValueError("La voz o el montaje cambiaron. Prepara otra vista antes de aplicar.")
+                p.revisar_parada()
+                mapa = p.leer("ajustes-cortes.json", {})
+                p.escribir("ajustes-cortes.json", dict(mapa, **{str(numero): vista["ajuste"]}))
+                p.montar(solo={numero})
+                p.escribir("ajuste-vista.json", dict(estado="aplicada", revision=vista["revision"], numero=numero,
+                                                   mensaje="Corte aplicado. Revisa los lotes que cambiaron."))
+            except P.Cancelado:
+                p.guardar_estado(detenido=True, mensaje="En pausa. Pulsa Reanudar para terminar el montaje.")
+                p.escribir("ajuste-vista.json", dict(estado="interrumpido", numero=numero, mensaje="Corte en pausa."))
+            except Exception as error:
+                p.escribir("ajuste-vista.json", dict(vista, estado="error", mensaje=str(error)))
+                if p.estado().get("montaje_pendiente"):
+                    p.guardar_estado(error=str(error), detenido=True)
+        p._hilo = threading.Thread(target=trabajo, daemon=True)
+        p._hilo.start()
     return {"ok": True}
 
 
@@ -1220,6 +1335,7 @@ def _trabajos() -> dict:
             "personaje": _pj["hilo"] is not None and _pj["hilo"].is_alive(),
             "proyectos": [n for n, p in _abiertos.items() if p.trabajando],
             "proyectos_fish": [n for n, p in _abiertos.items() if p.trabajando and p.trabajo_fish],
+            "vistas_cortes": [n for n, p in _abiertos.items() if p.trabajando and p.trabajo_vista_corte],
             "exportando": [n for n, x in _exportes.items() if x["hilo"].is_alive()],
             "descarga": _descarga["hilo"] is not None and _descarga["hilo"].is_alive(),
             "importacion": _importacion["carpeta"] if _importacion_activa() else None}
@@ -1258,7 +1374,7 @@ def _reanudar_tras_actualizar() -> None:
         t = {}
     try:
         for n in t.get("proyectos") or []:
-            if (P.PROYECTOS / n).is_dir():
+            if (P.PROYECTOS / n).is_dir() and n not in (t.get("vistas_cortes") or []):
                 pr = _p(n)
                 if n in (t.get("proyectos_fish") or []):
                     if pr.leer(fish.ESTADO, {}).get("pendiente"):

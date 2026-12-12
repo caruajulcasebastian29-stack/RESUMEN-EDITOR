@@ -219,6 +219,90 @@ class Editor(unittest.TestCase):
             self.assertEqual(set(wav.readframes(13230)), {0})
             self.assertTrue(any(wav.readframes(500)))
 
+    def test_vista_de_corte_aplica_solo_la_frase_y_conserva_sonido_sincronizado(self):
+        from resumen_editor.servidor import _p, app
+
+        p = proyecto.Proyecto.crear(self.video)
+        p.escribir("guion.json", {"frases": [
+            {"id": n, "texto": texto, "fuente": [0, 6], "fuentes": [[0, 6]]}
+            for n, texto in enumerate(("Abre la puerta.", "Espera el golpe.", "Mira su reacción.", "Sale."), 1)
+        ]})
+        p.escribir("entender/tomas.json", {"tomas": [{"n": 1, "inicio": 0, "fin": 6}]})
+        p.escribir("entender/diagnostico.json", {})
+        p.escribir("limpieza.json", {"logo": None, "excluidos": []})
+        proyecto.guardar_ajustes({"tamano": [160, 90]})
+        (p.dir / "voz").mkdir()
+        for n in range(1, 5):
+            shutil.copyfile(self.voz, p.dir / f"voz/{n:03d}.wav")
+        ffmpeg("-f", "lavfi", "-i", "sine=frequency=440:duration=6", p.dir / "fondo.wav")
+        r = f"/api/proyectos/{p.dir.name}"
+        with (TestClient(app) as cliente, patch.object(proyecto, "manual", return_value={}),
+              patch.object(proyecto.Proyecto, "revisar"),
+              patch.object(proyecto.lotes, "partir", return_value=[[0], [1], [2], [3]])):
+            p.montar()
+            lotes = p.leer("lotes.json")
+            for lote in lotes:
+                lote["estado"] = "ok"
+            p.escribir("lotes.json", lotes)
+            video = p.dir / "resumen.mp4"
+            anterior = archivos.huella(video)
+            duracion_anterior = p.leer("trabajo/frase_002.json")["dur"]
+            piezas = [archivos.huella(p.dir / f"trabajo/frase_{n:03d}.mp4") for n in range(1, 5)]
+            p.escribir("entender/cortes-propuestos.json", {
+                "version": 1, "huella_guion": archivos.huella(p.dir / "guion.json"),
+                "propuestas": [{"frase_id": 2, "inicio": 1, "fin": 3.3, "motivo": "Se ve la puerta."}],
+            })
+            self.assertEqual(cliente.get(r + "/cortes").json()["propuestas"][0]["frase_id"], 2)
+            with (p.dir / "fondo.wav").open("rb") as fuente:
+                subida = cliente.post(r + "/cortes/audio", files={"audio": ("limpio.wav", fuente)})
+            self.assertEqual(subida.status_code, 200, subida.text)
+            rr = cliente.post(r + "/cortes/2/vista", json={"toma": [1, 3.3], "pausa": [3.4, 4.0667]})
+            self.assertEqual(rr.status_code, 200, rr.text)
+            _p(p.dir.name)._hilo.join(timeout=35)
+            vista = cliente.get(r + "/cortes").json()["vista"]
+            self.assertEqual(vista["estado"], "lista", vista)
+            self.assertEqual(archivos.huella(video), anterior)
+            self.assertEqual(cliente.get(r + "/archivo/" + vista["video"]).status_code, 200)
+            meta = json.loads((p.dir / vista["video"]).with_suffix(".json").read_text(encoding="utf-8"))
+            self.assertEqual(meta["pausa_original"]["fuente"][0], 3.4)
+            self.assertAlmostEqual(meta["pausa_original"]["salida"], duracion_anterior)
+            self.assertAlmostEqual(meta["dur"], duracion_anterior + 20 / 30)
+            with wave.open(str(p.dir / vista["video"]).replace("frase_", "audio_").replace(".mp4", ".wav"), "rb") as audio:
+                self.assertEqual(audio.getnframes(), round(meta["dur"] * 44100))
+                audio.setpos(round((duracion_anterior + .1) * 44100))
+                self.assertTrue(any(audio.readframes(4410)))
+            rr = cliente.post(r + "/cortes/2/aplicar", json={"revision": vista["revision"]})
+            self.assertEqual(rr.status_code, 200, rr.text)
+            _p(p.dir.name)._hilo.join(timeout=50)
+            aplicada = cliente.get(r + "/cortes").json()["vista"]
+            self.assertEqual(aplicada["estado"], "aplicada", aplicada)
+            self.assertNotEqual(archivos.huella(video), anterior)
+            actuales = [archivos.huella(p.dir / f"trabajo/frase_{n:03d}.mp4") for n in range(1, 5)]
+            self.assertEqual(piezas[:1] + piezas[2:], actuales[:1] + actuales[2:])
+            self.assertEqual([l["estado"] for l in p.leer("lotes.json")],
+                             ["pendiente", "pendiente", "pendiente", "ok"])
+
+    def test_ajuste_rechaza_toma_que_pierde_la_accion_y_pausa_sin_pista_limpia(self):
+        from resumen_editor import ajuste_cortes
+        frase = interpretar(1, "Abre la puerta.", (0, 6), False)[0]
+        frase.ancla = {"inicio": 2, "fin": 2.2, "voz": .5}
+        with self.assertRaisesRegex(ValueError, "momento imprescindible"):
+            ajuste_cortes.resolver(frase, {"toma": [2.2, 5]}, 2, [], None, 30)
+        with self.assertRaisesRegex(ValueError, "pista limpia"):
+            ajuste_cortes.resolver(frase, {"toma": [1, 4], "pausa": [4, 5]}, 2, [], None, 30)
+
+    def test_pausa_labs_usa_los_segundos_de_la_pelicula(self):
+        from resumen_editor import ajuste_cortes
+        clips = [{"inicio": 0, "fin": 6, "pelicula": [120, 126]},
+                 {"inicio": 6, "fin": 8, "pelicula": [126, 128]}]
+        self.assertEqual(ajuste_cortes.segundo_audio(5, 7, clips), 125)
+        clips[1]["pelicula"] = [800, 802]
+        with self.assertRaisesRegex(ValueError, "empalme"):
+            ajuste_cortes.segundo_audio(5, 7, clips)
+        clips[1]["congelado"] = True
+        with self.assertRaisesRegex(ValueError, "empalme"):
+            ajuste_cortes.segundo_audio(6, 7, clips)
+
     def test_nombres_repetidos_y_originales(self):
         a, b = proyecto.Proyecto.crear(self.video), proyecto.Proyecto.crear(self.video)
         self.assertNotEqual(a.dir, b.dir)

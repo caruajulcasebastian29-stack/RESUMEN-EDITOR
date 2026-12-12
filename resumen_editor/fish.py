@@ -70,12 +70,12 @@ def _copiar_insumos(p, carpeta, firma):
     if copiar(p)["guion"] != firma:
         raise ValueError("El guion provisional cambió. Cópialo otra vez antes de grabar.")
     for nombre in ("guion.json", "limpieza.json", "paquete-labs.json", "entender/tomas.json",
-                   "entender/imagen.json", "entender/diagnostico.json"):
+                   "entender/imagen.json", "entender/diagnostico.json", "ajustes-cortes.json"):
         origen = p.dir / nombre
         if origen.is_file():
             with archivos.temporal(carpeta / ("guion-provisional.json" if nombre == "guion.json" else nombre)) as temporal:
                 shutil.copyfile(origen, temporal)
-    for nombre in ("origen.mp4", "cortes-mudos.mp4", "fondo.wav"):
+    for nombre in ("origen.mp4", "cortes-mudos.mp4", "fondo.wav", "sonido/original.audio"):
         origen = p.dir / nombre
         if origen.is_file():
             destino = carpeta / nombre
