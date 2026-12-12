@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import math
 import subprocess
+import wave
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 
@@ -16,7 +17,7 @@ from PIL import Image
 
 from . import recursos
 from .config import estilo
-from . import archivos
+from . import ajuste_cortes, archivos
 from .guion import Frase
 from .limpieza import filtro_logo
 
@@ -89,16 +90,28 @@ def elegir_planos(fuente: tuple[float, float], dur: float, cortes: list[dict],
     return trozos
 
 
-def _render_base(video: Path, trozos, logo, tamano, destino: Path) -> None:
+def _render_base(video: Path, trozos, logo, tamano, destino: Path, *, ajustar_cuadros=False) -> None:
     W, H = tamano
-    entradas = []
-    for s, e in trozos:  # una entrada por trozo con búsqueda rápida, en vez de decodificar todo el video
-        entradas += ["-ss", f"{s:.3f}", "-t", f"{e - s:.3f}", "-i", str(video)]
-    partes = [f"[{i}:v]setpts=PTS-STARTPTS,scale={W}:{H},setsar=1,fps={FPS}[t{i}]" for i in range(len(trozos))]
-    etiquetas = "".join(f"[t{i}]" for i in range(len(trozos)))
+    entradas, partes = [], []
+    acumulado, vistos = 0.0, 0
+    decimales = 6 if ajustar_cuadros else 3
+    for s, e in trozos:  # una entrada por trozo con búsqueda rápida
+        filtro_plano = f"setpts=PTS-STARTPTS,scale={W}:{H},setsar=1,fps={FPS}"
+        if ajustar_cuadros:
+            acumulado += (e - s) * FPS
+            total = round(acumulado)
+            cuenta = total - vistos
+            vistos = total
+            if not cuenta:
+                continue
+            filtro_plano += f",tpad=stop_mode=clone:stop=1,trim=end_frame={cuenta}"
+        i = len(partes)
+        entradas += ["-ss", f"{s:.{decimales}f}", "-t", f"{e - s:.{decimales}f}", "-i", str(video)]
+        partes.append(f"[{i}:v]{filtro_plano}[t{i}]")
+    etiquetas = "".join(f"[t{i}]" for i in range(len(partes)))
     kx, ky = W / _tam_origen(video)[0], H / _tam_origen(video)[1]
     logo_esc = {k: int(v * (kx if k in ("x", "w") else ky)) for k, v in logo.items() if k in "xywh"} if logo else None
-    filtro = ";".join(partes) + f";{etiquetas}concat=n={len(trozos)}:v=1:a=0," \
+    filtro = ";".join(partes) + f";{etiquetas}concat=n={len(partes)}:v=1:a=0," \
              f"{filtro_logo(logo_esc)},format=yuv420p[v]"
     subprocess.run(["ffmpeg", "-loglevel", "error", "-y", *entradas, "-filter_complex", filtro, "-map", "[v]",
                     "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", str(destino)], check=True)
@@ -146,9 +159,27 @@ def _audio_frase(f: Frase, voz: Path, muestras: int, trabajo: Path, fondo: Path 
     return salida
 
 
+def _agregar_sonido_original(destino, fondo, desde, pausa):
+    ini, fin, cuadros = pausa
+    muestras = cuadros * (44100 // FPS)
+    with TemporaryDirectory(dir=destino.parent) as carpeta:
+        cola = Path(carpeta) / "pausa.wav"
+        filtro = f"aresample=44100,atrim=end_sample={muestras},afade=d=0.025,afade=t=out:st={fin-ini-.06:.6f}:d=0.06"
+        subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{desde:.6f}", "-t", f"{fin-ini:.6f}",
+                        "-i", str(fondo), "-map", "0:a:0", "-af", filtro, "-ac", "2", "-ar", "44100",
+                        "-c:a", "pcm_s16le", str(cola)], check=True)
+        with wave.open(str(cola), "rb") as original:
+            if original.getnframes() < muestras - 1:
+                raise ValueError("La pista limpia no cubre toda la pausa marcada.")
+        with wave.open(str(destino), "rb") as locucion:
+            n = locucion.getnframes()
+        with archivos.temporal(destino) as temporal:
+            archivos.concatenar_pcm([(destino, n), (cola, muestras)], temporal, frecuencia=44100, canales=2)
+
+
 def montar_frase(f: Frase, voz: Path, video: Path, cortes, excluidos, logo, tamano, trabajo: Path,
                  fondo: Path | None = None, elector=None, mapache: bool = False, firma=None, limites=None,
-                 voz_final=None) -> Path:
+                 voz_final=None, ajuste=None, audio_pausa=None, clips_labs=None) -> Path:
     """Arma una frase. Con `elector` (cerebro.cortes.Elector) las tomas se eligen por contenido;
     sin él se usa el reparto por tiempo antiguo. El mapache solo se pone si `mapache` es True:
     hasta tener la animación real no se muestra (Jhon rechazó la imagen fija)."""
@@ -164,15 +195,27 @@ def montar_frase(f: Frase, voz: Path, video: Path, cortes, excluidos, logo, tama
         tiempos = tiempos_voz.medir(voz, f.hablado, dur_voz)
     metodo = ("Fish Audio alineado" if voz_final else
               "whisper" if tiempos else "segmentos de Piper" if limites else "estimación")
-    if elector is not None:
+    pausa = None
+    cuadros_locucion = cuadros
+    if ajuste:
+        trozos, pausa = ajuste_cortes.resolver(f, ajuste, dur, excluidos, audio_pausa, FPS,
+                                              elector=elector, dur_voz=voz_final["fin_hablado"] if voz_final else dur_voz)
+    elif elector is not None:
         fuentes = [tuple(x) for x in getattr(f, "fuentes", None) or [f.fuente]]
         trozos = elector.elegir(fuentes, f.hablado, dur_voz, reservar=not getattr(f, "fuentes", None),
                                 tiempos=tiempos or limites, ancla=f.ancla)
     else:
         trozos = elegir_planos(f.fuente, dur, cortes, excluidos)
     base = trabajo / f"base_{f.id:03d}.mp4"
-    _render_base(video, trozos, logo, tamano, base)
-    audio = _audio_frase(f, voz, cuadros * (44100 // FPS), trabajo, fondo, trozos, voz_final=voz_final)
+    tramos_imagen = trozos + [(pausa[0], pausa[1])] if pausa else trozos
+    opciones_cuadros = {"ajustar_cuadros": True} if f.ancla else {}
+    _render_base(video, tramos_imagen, logo, tamano, base, **opciones_cuadros)
+    audio = _audio_frase(f, voz, cuadros_locucion * (44100 // FPS), trabajo, fondo, trozos, voz_final=voz_final)
+    if pausa:
+        desde = ajuste_cortes.segundo_audio(pausa[0], pausa[1], clips_labs)
+        _agregar_sonido_original(audio, audio_pausa, desde, pausa)
+        cuadros += pausa[2]
+        dur = cuadros / FPS
 
     entradas = []
     faltantes = max(0, cuadros - _cuadros(base))
@@ -183,7 +226,7 @@ def montar_frase(f: Frase, voz: Path, video: Path, cortes, excluidos, logo, tama
         nonlocal etiqueta
         entradas.extend(["-loop", "1", "-t", f"{dur:.3f}", "-i", str(ruta)] if imagen else ["-i", str(ruta)])
         k = entradas.count("-i")
-        filtros.append(f"{etiqueta}[{k}:v]overlay=0:0:enable='between(t,{inicio:.2f},{fin:.2f})'[c{k}]")
+        filtros.append(f"{etiqueta}[{k}:v]overlay=0:0:enable='between(t,{inicio:.2f},{min(fin, cuadros_locucion / FPS):.2f})'[c{k}]")
         etiqueta = f"[c{k}]"
 
     if f.censura:
@@ -214,7 +257,11 @@ def montar_frase(f: Frase, voz: Path, video: Path, cortes, excluidos, logo, tama
         plano = bool(f.rata or f.groseria or f.gesto in {"remate", "furioso", "frustrado"})
         dimension = tamano if plano else (max(4, W // 9 * 2), max(4, H // 5 * 2))
         esquina = "0:0" if plano else animacion.esquina_segura(base, ini, dur_voz, tamano, dimension)
-        if esquina is None:
+        cruza_accion = bool(ajuste and f.ancla and ini < f.ancla["voz"] + f.ancla["fin"] - f.ancla["inicio"]
+                            and f.ancla["voz"] < dur_voz)
+        if cruza_accion:
+            aviso_mapache = "La aparición se omite para mantener visible el momento imprescindible."
+        elif esquina is None:
             aviso_mapache = "No se comprobó una esquina libre durante la aparición."
         else:
             referencia = None
@@ -244,11 +291,13 @@ def montar_frase(f: Frase, voz: Path, video: Path, cortes, excluidos, logo, tama
         archivos.verificar_av(pendiente, dur)
         if _cuadros(pendiente) != cuadros:
             raise ValueError(f"La frase {f.id} no se pudo renderizar con todos sus cuadros.")
-    registro = {"dur": dur, "dur_voz": voz_final["fin_hablado"] if voz_final else dur_voz, "trozos": trozos, "firma": firma, "sha256": archivos.huella(salida),
+    registro = {"dur": dur, "dur_voz": voz_final["fin_hablado"] if voz_final else dur_voz, "trozos": tramos_imagen, "firma": firma, "sha256": archivos.huella(salida),
                 "pcm_sha256": archivos.huella(audio),
                 "usadas": sorted(elector.usadas) if elector else [], "azar": elector.azar.getstate()[1] if elector else [],
                 "mapache": modo_mapache, "aviso_mapache": aviso_mapache, "intervalo_mapache": intervalo_mapache,
                 "tiempos_voz": tiempos or limites, "metodo_tiempos": metodo, "ancla": f.ancla}
+    if pausa:
+        registro["pausa_original"] = {"fuente": list(pausa[:2]), "salida": cuadros_locucion / FPS}
     archivos.guardar_json(trabajo / f"frase_{f.id:03d}.json", registro)
     return salida
 

@@ -324,6 +324,39 @@
       <div id="fish-marcas"></div>
       <div id="fish-resultado"></div>
     </div>
+    <div class="panel oculto" id="panel-cortes">
+      <h2>Ajustar un corte</h2>
+      <p>Elige la frase y prueba otra toma con la misma voz. La vista previa se guarda aparte hasta que apliques el corte.</p>
+      <label>Frase del montaje <select id="corte-frase"></select></label>
+      <div id="corte-propuestas" class="acciones"></div>
+      <details id="corte-material">
+        <summary>Ver video para comprobar los segundos</summary>
+        <div id="corte-fuente"></div>
+      </details>
+      <form id="corte-form">
+        <div class="acciones">
+          <label>Inicio de la toma (s) <input id="corte-inicio" type="number" min="0" step=".001" required></label>
+          <label>Fin de la toma (s) <input id="corte-fin" type="number" min="0" step=".001" required></label>
+        </div>
+        <details id="corte-pausa">
+          <summary>Dejar sonar el audio original después de la frase</summary>
+          <p id="corte-origen-audio"></p>
+          <label>Audio limpio de la película <input id="corte-audio" type="file" accept="audio/*"></label>
+          <div id="corte-subida" class="barra oculto"><i></i></div>
+          <button id="corte-cancelar-subida" class="oculto" type="button">Cancelar subida</button>
+          <div class="acciones">
+            <label>Inicio de la pausa (s) <input id="corte-ini-pausa" type="number" min="0" step=".001"></label>
+            <label>Fin de la pausa (s) <input id="corte-fin-pausa" type="number" min="0" step=".001"></label>
+          </div>
+        </details>
+        <div class="acciones">
+          <button type="submit" class="principal" id="corte-probar">Ver este corte</button>
+          <button type="button" id="corte-aplicar" class="oculto">Aplicar el corte revisado</button>
+        </div>
+      </form>
+      <p id="corte-estado" role="status"></p>
+      <div id="corte-vista"></div>
+    </div>
   </section>
 </main>
 
@@ -736,8 +769,8 @@ function etiquetas(texto) {
 }
 
 async function abrir(nombre) {
-  actual = nombre; lotesPintados = ""; reiniciarFish(); mostrar("proyecto"); $("#titulo").textContent = nombre;
-  for (const id of ["panel-diagnostico", "panel-limpieza", "panel-guion", "panel-lotes", "panel-fish"]) $("#" + id).classList.add("oculto");
+  actual = nombre; lotesPintados = ""; reiniciarCortes(); reiniciarFish(); mostrar("proyecto"); $("#titulo").textContent = nombre;
+  for (const id of ["panel-diagnostico", "panel-limpieza", "panel-guion", "panel-lotes", "panel-fish", "panel-cortes"]) $("#" + id).classList.add("oculto");
   $("#ruta-proyecto").replaceChildren();
   clearInterval(temporizador);
   await refrescar();
@@ -923,9 +956,12 @@ async function refrescar() {
         </div>`).join("");
     }
   }
+  if (e.paso === "lotes") await pintarCortes(nombre, d.guion, d.trabajando);
+  else $("#panel-cortes").classList.add("oculto");
+  if (nombre !== actual) return;
   const secciones = [["panel-estado", "Estado"], ["panel-diagnostico", "Diagnóstico"],
                       ["panel-limpieza", "Limpieza"], ["panel-guion", "Guion"], ["panel-lotes", "Lotes y exportación"],
-                      ["panel-fish", "Voz final"]];
+                      ["panel-fish", "Voz final"], ["panel-cortes", "Ajustar un corte"]];
   const navegacion = secciones.filter(([id]) => !$("#" + id).classList.contains("oculto"));
   const ruta = $("#ruta-proyecto");
   const firmaRuta = JSON.stringify(navegacion);
@@ -1193,6 +1229,129 @@ for (const accion of ["pausar", "reanudar", "cancelar"]) {
     if (actual === nombre) refrescar();
   };
 }
+
+let firmaCortes = "", vistaCorte = null, datosCorte = null, editadoCorte = false, subiendoCorte = false;
+function reiniciarCortes() {
+  firmaCortes = ""; vistaCorte = null; datosCorte = null; editadoCorte = false;
+  $("#corte-form").reset();
+  $("#corte-material").open = false;
+  $("#corte-fuente").replaceChildren();
+  $("#corte-vista").replaceChildren();
+}
+function baseCortes(nombre) { return `/api/proyectos/${encodeURIComponent(nombre)}/cortes`; }
+
+function llenarCorte() {
+  const id = $("#corte-frase").value;
+  const config = datosCorte?.ajustes[id];
+  const previa = datosCorte?.vista?.numero === Number(id) ? datosCorte.vista.ajuste : null;
+  const inicial = previa || config;
+  $("#corte-inicio").value = inicial?.toma[0] ?? "";
+  $("#corte-fin").value = inicial?.toma[1] ?? "";
+  $("#corte-ini-pausa").value = inicial?.pausa?.[0] ?? "";
+  $("#corte-fin-pausa").value = inicial?.pausa?.[1] ?? "";
+  $("#corte-pausa").open = !!inicial?.pausa;
+  editadoCorte = false;
+  const opciones = $("#corte-propuestas");
+  opciones.replaceChildren();
+  for (const propuesta of datosCorte?.propuestas || []) {
+    if (propuesta.frase_id !== Number(id)) continue;
+    const boton = document.createElement("button");
+    boton.type = "button";
+    boton.textContent = `${propuesta.toma[0]}–${propuesta.toma[1]} s · ${propuesta.motivo}`;
+    boton.onclick = () => {
+      $("#corte-inicio").value = propuesta.toma[0];
+      $("#corte-fin").value = propuesta.toma[1];
+      editadoCorte = true;
+      $("#corte-aplicar").classList.add("oculto");
+    };
+    opciones.append(boton);
+  }
+}
+async function pintarCortes(nombre, guion, ocupado) {
+  if (!guion?.frases?.length) return;
+  const d = await api(baseCortes(nombre));
+  if (actual !== nombre) return;
+  if (!d?.vista) return;
+  datosCorte = d;
+  const selector = $("#corte-frase");
+  const firma = JSON.stringify(guion.frases.map(f => [f.id, f.texto]));
+  if (firmaCortes !== firma) {
+    const anterior = selector.value || String(d.vista.numero ?? "");
+    firmaCortes = firma;
+    selector.replaceChildren(...guion.frases.map(f => new Option(`${f.id} · ${f.texto.slice(0, 140)}`, f.id)));
+    if ([...selector.options].some(opcion => opcion.value === anterior)) selector.value = anterior;
+    llenarCorte();
+  }
+  $("#panel-cortes").classList.remove("oculto");
+  $("#corte-probar").disabled = ocupado || d.ocupado || subiendoCorte;
+  $("#corte-audio").disabled = ocupado || d.ocupado || subiendoCorte;
+  $("#corte-origen-audio").textContent = d.audio_original?.nombre
+    ? "Audio cargado · " + d.audio_original.nombre
+    : d.requiere_audio ? "Carga el audio limpio de la misma copia de la película para usar esta pausa."
+      : "Se usará la pista limpia del proyecto.";
+  const v = d.vista;
+  const habilitada = v.estado === "lista" && v.numero === Number(selector.value);
+  $("#corte-aplicar").classList.toggle("oculto", !habilitada || editadoCorte);
+  $("#corte-aplicar").disabled = ocupado || d.ocupado;
+  $("#corte-estado").textContent = v.numero === Number(selector.value) ? v.mensaje || "" : "";
+  const video = habilitada ? v.video : null;
+  if (vistaCorte !== video) {
+    vistaCorte = video;
+    const contenedor = $("#corte-vista");
+    contenedor.replaceChildren();
+    if (video) {
+      const elemento = document.createElement("video");
+      elemento.controls = true;
+      elemento.preload = "metadata";
+      elemento.src = `/api/proyectos/${encodeURIComponent(nombre)}/archivo/${video}`;
+      elemento.style.maxWidth = "100%";
+      contenedor.append(elemento);
+    }
+  }
+}
+$("#corte-material").ontoggle = e => {
+  const zona = $("#corte-fuente");
+  if (!e.currentTarget.open || zona.children.length || !actual) return;
+  const video = document.createElement("video");
+  video.controls = true;
+  video.preload = "metadata";
+  video.src = `/api/proyectos/${encodeURIComponent(actual)}/archivo/origen.mp4`;
+  video.style.maxWidth = "100%";
+  zona.append(video);
+};
+$("#corte-frase").onchange = () => { llenarCorte(); refrescar(); };
+$("#corte-audio").onchange = e => {
+  const nombre = actual, archivo = e.target.files[0];
+  e.target.value = "";
+  if (!archivo) return;
+  const datos = new FormData();
+  datos.append("audio", archivo);
+  subiendoCorte = true;
+  $("#corte-probar").disabled = true;
+  subirCon(baseCortes(nombre) + "/audio", datos, "#corte-subida", "#corte-cancelar-subida", () => {
+    subiendoCorte = false;
+    if (actual === nombre) refrescar();
+  });
+};
+$("#corte-form").oninput = () => { editadoCorte = true; $("#corte-aplicar").classList.add("oculto"); };
+async function enviarCorte(accion, datos) {
+  const nombre = actual, frase = $("#corte-frase").value;
+  const r = await fetch(baseCortes(nombre) + "/" + encodeURIComponent(frase) + "/" + accion,
+                        {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(datos)});
+  if (!r.ok) { avisar(await detalle(r, "No se pudo cambiar el corte.")); return; }
+  if (nombre === actual) {
+    editadoCorte = false;
+    refrescar();
+  }
+}
+$("#corte-form").onsubmit = e => {
+  e.preventDefault();
+  const inicio = $("#corte-ini-pausa").valueAsNumber, fin = $("#corte-fin-pausa").valueAsNumber;
+  if (Number.isFinite(inicio) !== Number.isFinite(fin)) { avisar("Marca los dos tiempos de la pausa."); return; }
+  enviarCorte("vista", {toma:[$("#corte-inicio").valueAsNumber, $("#corte-fin").valueAsNumber],
+                        pausa:Number.isFinite(inicio) ? [inicio, fin] : null});
+};
+$("#corte-aplicar").onclick = () => enviarCorte("aplicar", {revision:datosCorte?.vista?.revision});
 
 async function alternar(i) {
   const r = await fetch(`/api/proyectos/${encodeURIComponent(actual)}/excluido/${i}`, {method:"POST"});
