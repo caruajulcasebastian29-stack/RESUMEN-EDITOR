@@ -7,6 +7,7 @@ mapache; debajo, la voz nueva y, si existe, la música y los efectos del origina
 from __future__ import annotations
 
 import json
+import math
 import subprocess
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
@@ -108,7 +109,7 @@ def _tam_origen(video: Path) -> tuple[int, int]:
     return tamano(video)
 
 
-def _audio_frase(f: Frase, voz: Path, muestras: int, trabajo: Path, fondo: Path | None, trozos) -> Path:
+def _audio_frase(f: Frase, voz: Path, muestras: int, trabajo: Path, fondo: Path | None, trozos, *, voz_final=None) -> Path:
     """Voz + sonido de corte en la grosería + fondo del original (si se separó) bajo la voz."""
     cfg = estilo("montaje")
     salida = trabajo / f"audio_{f.id:03d}.wav"
@@ -116,8 +117,14 @@ def _audio_frase(f: Frase, voz: Path, muestras: int, trabajo: Path, fondo: Path 
     cadena = ["[0:a]aresample=44100,aformat=channel_layouts=mono"]
     if f.groseria:
         corte = recursos.sonido_corte(trabajo / "corte.wav")
-        ini = max(0.0, duracion_audio(voz) - cfg["groseria"]["dur_s"] * 0.8)
-        cadena[0] += f",volume=enable='gte(t,{ini:.3f})':volume=0"  # la palabra queda cortada
+        if voz_final:
+            inicio, fin = voz_final["censura"]
+            muestra_ini, muestra_fin = math.floor(inicio * 44100), math.ceil(fin * 44100)
+            ini = muestra_ini / 44100
+            cadena[0] += f",aeval='if(gte(n,{muestra_ini})*lt(n,{muestra_fin}),0,val(0))'"
+        else:
+            ini = max(0.0, duracion_audio(voz) - cfg["groseria"]["dur_s"] * 0.8)
+            cadena[0] += f",volume=enable='gte(t,{ini:.3f})':volume=0"
         entradas += ["-i", str(corte)]
         ms = int(ini * 1000)
         cadena.append(f"[1:a]adelay={ms}|{ms},aresample=44100,aformat=channel_layouts=mono")
@@ -140,7 +147,8 @@ def _audio_frase(f: Frase, voz: Path, muestras: int, trabajo: Path, fondo: Path 
 
 
 def montar_frase(f: Frase, voz: Path, video: Path, cortes, excluidos, logo, tamano, trabajo: Path,
-                 fondo: Path | None = None, elector=None, mapache: bool = False, firma=None, limites=None) -> Path:
+                 fondo: Path | None = None, elector=None, mapache: bool = False, firma=None, limites=None,
+                 voz_final=None) -> Path:
     """Arma una frase. Con `elector` (cerebro.cortes.Elector) las tomas se eligen por contenido;
     sin él se usa el reparto por tiempo antiguo. El mapache solo se pone si `mapache` es True:
     hasta tener la animación real no se muestra (Jhon rechazó la imagen fija)."""
@@ -148,13 +156,14 @@ def montar_frase(f: Frase, voz: Path, video: Path, cortes, excluidos, logo, tama
     W, H = tamano
     trabajo.mkdir(parents=True, exist_ok=True)
     dur_voz = duracion_audio(voz)
-    cuadros = round((dur_voz + (1.3 if f.pausa else 0.15)) * FPS)
+    cuadros = voz_final["cuadros"] if voz_final else round((dur_voz + (1.3 if f.pausa else 0.15)) * FPS)
     dur = cuadros / FPS
     tiempos = None
-    if elector and dur_voz > 1.5:
+    if elector and not voz_final and dur_voz > 1.5:
         from .cerebro import tiempos_voz
         tiempos = tiempos_voz.medir(voz, f.hablado, dur_voz)
-    metodo = "whisper" if tiempos else "segmentos de Piper" if limites else "estimación"
+    metodo = ("Fish Audio alineado" if voz_final else
+              "whisper" if tiempos else "segmentos de Piper" if limites else "estimación")
     if elector is not None:
         fuentes = [tuple(x) for x in getattr(f, "fuentes", None) or [f.fuente]]
         trozos = elector.elegir(fuentes, f.hablado, dur_voz, reservar=not getattr(f, "fuentes", None),
@@ -163,7 +172,7 @@ def montar_frase(f: Frase, voz: Path, video: Path, cortes, excluidos, logo, tama
         trozos = elegir_planos(f.fuente, dur, cortes, excluidos)
     base = trabajo / f"base_{f.id:03d}.mp4"
     _render_base(video, trozos, logo, tamano, base)
-    audio = _audio_frase(f, voz, cuadros * (44100 // FPS), trabajo, fondo, trozos)
+    audio = _audio_frase(f, voz, cuadros * (44100 // FPS), trabajo, fondo, trozos, voz_final=voz_final)
 
     entradas = []
     faltantes = max(0, cuadros - _cuadros(base))
@@ -235,7 +244,7 @@ def montar_frase(f: Frase, voz: Path, video: Path, cortes, excluidos, logo, tama
         archivos.verificar_av(pendiente, dur)
         if _cuadros(pendiente) != cuadros:
             raise ValueError(f"La frase {f.id} no se pudo renderizar con todos sus cuadros.")
-    registro = {"dur": dur, "dur_voz": dur_voz, "trozos": trozos, "firma": firma, "sha256": archivos.huella(salida),
+    registro = {"dur": dur, "dur_voz": voz_final["fin_hablado"] if voz_final else dur_voz, "trozos": trozos, "firma": firma, "sha256": archivos.huella(salida),
                 "pcm_sha256": archivos.huella(audio),
                 "usadas": sorted(elector.usadas) if elector else [], "azar": elector.azar.getstate()[1] if elector else [],
                 "mapache": modo_mapache, "aviso_mapache": aviso_mapache, "intervalo_mapache": intervalo_mapache,

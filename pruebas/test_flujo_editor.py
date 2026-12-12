@@ -12,7 +12,7 @@ from zipfile import ZipFile
 
 from fastapi.testclient import TestClient
 
-from resumen_editor import animacion, archivos, laboratorio, montaje, proyecto
+from resumen_editor import animacion, archivos, fish, laboratorio, montaje, proyecto
 from resumen_editor.cerebro.cortes import Elector
 from resumen_editor.cerebro import modelos
 from resumen_editor.guion import interpretar
@@ -46,6 +46,178 @@ class Editor(unittest.TestCase):
             active = patch.object(proyecto, name, value)
             active.start()
             self.addCleanup(active.stop)
+
+    def test_fish_dos_ritmos_mismo_guion_y_revision_independiente(self):
+        from resumen_editor.servidor import app
+
+        p = proyecto.Proyecto.crear(self.video)
+        p.escribir("guion.json", {"frases": [
+            {"id": 1, "texto": "Hola [pausa]", "fuente": [0, 3], "fuentes": [[0, 3]]},
+            {"id": 2, "texto": "Adiós", "fuente": [3, 6], "fuentes": [[3, 6]]},
+        ]})
+        p.escribir("entender/tomas.json", {"tomas": [
+            {"n": 1, "inicio": 0, "fin": 3}, {"n": 2, "inicio": 3, "fin": 6},
+        ]})
+        p.escribir("entender/diagnostico.json", {})
+        p.escribir("limpieza.json", {"logo": None, "excluidos": []})
+        proyecto.guardar_ajustes({"tamano": [160, 90]})
+        shutil.copyfile(self.video, p.dir / "resumen.mp4")
+        p.guardar_estado(paso="lotes")
+        p.escribir("lotes.json", [{"n": 1, "estado": "ok", "frases": [1, 2]}])
+        huella_original = archivos.huella(p.dir / "resumen.mp4")
+        api = f"/api/proyectos/{p.dir.name}"
+        montar_fish = fish.montar
+
+        def alineador(wav, frases, *, revisar, aviso):
+            revisar()
+            self.assertEqual([f["hablado"] for f in frases], ["Hola", "Adiós"])
+            if frases[1]["ancla"]:
+                self.assertEqual(frases[1]["dur_provisional"], 2)
+            with wave.open(str(wav), "rb") as grabacion:
+                dur = grabacion.getnframes() / grabacion.getframerate()
+            inicio = 0.85 if dur < 2.3 else 1.85
+            if dur > 3:
+                return [{"id": 1, "estado": "faltante"}]
+            return [
+                {"id": 1, "estado": "alineada", "inicio": 0.03, "fin": inicio - 0.1, "limites": [inicio - 0.1]},
+                {"id": 2, "estado": "dudosa" if dur > 2.3 else "alineada", "inicio": inicio,
+                 "fin": dur - 0.1, "limites": [dur - 0.1], "ancla_sugerida": 1.25, "motivo": "Pausa corta" if dur > 2.3 else ""},
+            ]
+
+        def montar_con_medicion(p, e, aviso):
+            montar_fish(p, e, aviso, alinear=alineador)
+
+        def grabar(cliente, firma, dur, extension="wav"):
+            ruta = self.dir / f"fish.{extension}"
+            ffmpeg("-f", "lavfi", "-i", f"sine=frequency=660:duration={dur}", ruta)
+            with ruta.open("rb") as archivo:
+                r = cliente.post(api + "/fish", files={"audio": (ruta.name, archivo, "application/octet-stream")},
+                                 data={"guion": firma})
+            self.assertEqual(r.status_code, 200, r.text)
+            from resumen_editor.servidor import _p
+            _p(p.dir.name)._hilo.join(timeout=35)
+            d = cliente.get(api).json()
+            self.assertFalse(d["trabajando"])
+            return d["fish"]
+
+        with (TestClient(app) as cliente, patch.object(fish, "montar", side_effect=montar_con_medicion),
+              patch.object(proyecto, "manual", return_value={}), patch.object(proyecto.Proyecto, "revisar"),
+              patch.object(proyecto.lotes, "aprender")):
+            guion = cliente.get(api + "/fish/guion").json()
+            self.assertEqual(guion["texto"], "Hola\n\nAdiós")
+            primera = grabar(cliente, guion["guion"], 2)
+            self.assertEqual(primera["estado"], "lista", primera)
+            editar = api + "/fish/lotes/1"
+            self.assertEqual(cliente.post(editar, data={"edicion": primera["lista"], "ok": True}).status_code, 200)
+            primero = proyecto.Proyecto(p.dir / primera["edicion"])
+            self.assertEqual(primero.leer("voz/001.json")["cuadros"], 24)
+            segunda = grabar(cliente, guion["guion"], 2.8)
+            self.assertEqual(segunda["estado"], "lista", segunda)
+            segundo = proyecto.Proyecto(p.dir / segunda["edicion"])
+            self.assertEqual(segundo.leer("voz/001.json")["cuadros"], 54)
+            archivos.verificar_av(segundo.dir / "resumen.mp4", 2.8)
+            self.assertEqual(segunda["lotes"][0]["estado"], "pendiente")
+            self.assertIn("Frase 2 · Pausa corta", segunda["lotes"][0]["avisos"])
+            self.assertEqual(cliente.post(editar, data={"edicion": primera["lista"], "ok": True}).status_code, 409)
+            self.assertEqual(cliente.get(api + "/archivo/" + segunda["edicion"] + "/resumen.mp4").status_code, 200)
+            fallo = grabar(cliente, guion["guion"], 3.3)
+            self.assertIn("Frase 1 · falta", fallo["mensaje"])
+            self.assertEqual(fallo["lista"], segunda["lista"])
+            self.assertEqual(p.leer("lotes.json")[0]["estado"], "ok")
+            self.assertEqual(archivos.huella(p.dir / "resumen.mp4"), huella_original)
+            self.assertEqual(cliente.post(api + "/fish/cancelar").status_code, 200)
+            self.assertIsNone(cliente.get(api).json()["fish"]["pendiente"])
+            original = p.leer("guion.json")
+            original["frases"][1].update(texto="[groseria: Adiós]",
+                                          ancla={"inicio": 3.5, "fin": 3.7, "voz": 0.3})
+            p.escribir("guion.json", original)
+            provisional = p.dir / "voz/002.wav"
+            provisional.parent.mkdir()
+            shutil.copyfile(self.voz, provisional)
+            p.escribir("trabajo/frase_002.json", {"dur_voz": 2, "firma": {
+                "voz": archivos.huella(provisional), "ancla": original["frases"][1]["ancla"]}})
+            nuevo = cliente.get(api + "/fish/guion").json()
+            pendiente = grabar(cliente, nuevo["guion"], 2, "mp3")
+            self.assertEqual(pendiente["estado"], "confirmar", pendiente)
+            self.assertEqual(pendiente["marcas"][0]["id"], 2)
+            self.assertEqual(pendiente["marcas"][0]["sugerida"], 1.25)
+            url = api + "/fish/marcas/" + pendiente["pendiente"]
+            rechazado = cliente.post(url, json={"2": {"ancla": .2}})
+            self.assertEqual(rechazado.status_code, 422, rechazado.text)
+            listo = cliente.post(url, json={"2": {"ancla": 1.2, "censura": [1.45, 1.62]}})
+            self.assertEqual(listo.status_code, 200, listo.text)
+            from resumen_editor.servidor import _p
+            _p(p.dir.name)._hilo.join(timeout=35)
+            estado = cliente.get(api).json()["fish"]
+            self.assertEqual(estado["estado"], "lista", estado)
+            final = proyecto.Proyecto(p.dir / estado["edicion"])
+            self.assertEqual(final.leer("voz/002.json")["censura"], [1.45 - .8, 1.62 - .8])
+            self.assertEqual(archivos.huella(p.dir / "resumen.mp4"), huella_original)
+
+    def test_la_aprobacion_se_pierde_al_cambiar_el_empalme_del_lote(self):
+        p = proyecto.Proyecto.crear(self.video)
+        partes = [self.dir / f"{n}.mp4" for n in range(3)]
+        for pieza in partes:
+            shutil.copyfile(self.video, pieza)
+        frases = [interpretar(n, "Prueba", (0, 6), False)[0] for n in range(3)]
+        with (patch.object(proyecto.lotes, "partir", return_value=[[0], [1, 2]]),
+              patch.object(montaje, "unir")):
+            p.preparar_lotes(partes, frases)
+            lotes = p.leer("lotes.json")
+            lotes[0].update(estado="ok", comentario="Vi el empalme")
+            p.escribir("lotes.json", lotes)
+            p.preparar_lotes(partes, frases)
+            self.assertEqual(p.leer("lotes.json")[0]["estado"], "ok")
+            with partes[1].open("ab") as pieza:
+                pieza.write(b"contenido distinto")
+            p.preparar_lotes(partes, frases)
+            self.assertEqual(p.leer("lotes.json")[0]["estado"], "pendiente")
+
+    def test_fish_recorta_sobrante_separado_de_palabras(self):
+        p = proyecto.Proyecto.crear(self.video)
+        p.escribir("guion-provisional.json", {"frases": [
+            {"id": 1, "texto": "Uno", "fuente": [0, 3]},
+            {"id": 2, "texto": "Dos", "fuente": [3, 6]},
+        ]})
+        ruta = self.dir / "tres-tonos.wav"
+        with wave.open(str(ruta), "wb") as wav:
+            wav.setparams((1, 2, 44100, 0, "NONE", "not compressed"))
+            for muestra in (111, 555, 222):
+                wav.writeframes(muestra.to_bytes(2, "little") * 44100)
+        fish._preparar_voz(p, ruta, [
+            {"id": 1, "inicio": 0, "fin": 1, "corte_despues": 1, "extras": [[1, 2]], "limites": []},
+            {"id": 2, "inicio": 2, "fin": 3, "corte_antes": 2, "limites": []},
+        ], lambda: None)
+        for n, amplitud in [(1, 111), (2, 222)]:
+            with wave.open(str(p.dir / f"voz/{n:03d}.wav"), "rb") as wav:
+                self.assertEqual(wav.getnframes(), 44100)
+                self.assertEqual(wav.readframes(44100), amplitud.to_bytes(2, "little") * 44100)
+
+    def test_una_aprobacion_antigua_se_conserva_con_lotes_identicos(self):
+        p = proyecto.Proyecto.crear(self.video)
+        (p.dir / "trabajo").mkdir()
+        frases = [interpretar(1, "Prueba", (0, 6), False)[0]]
+        p.preparar_lotes([self.video], frases)
+        lotes = p.leer("lotes.json")
+        lotes[0].pop("firma")
+        lotes[0].update(estado="ok", comentario="Ya revisé este clip")
+        p.escribir("lotes.json", lotes)
+        p.preparar_lotes([self.video], frases)
+        self.assertEqual(p.leer("lotes.json")[0]["estado"], "ok")
+
+    def test_censura_fish_silencia_solo_el_intervalo_marcado(self):
+        voz = self.dir / "grabacion.wav"
+        sonido_corte = self.dir / "efecto.wav"
+        ffmpeg("-f", "lavfi", "-i", "sine=frequency=660:duration=2:sample_rate=44100", voz)
+        ffmpeg("-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono", "-t", "0.1", sonido_corte)
+        frase = interpretar(1, "Hola [groseria: palabra]", (0, 4), False)[0]
+        with patch.object(montaje.recursos, "sonido_corte", return_value=sonido_corte):
+            salida = montaje._audio_frase(frase, voz, 88200, self.dir, None, [],
+                                          voz_final={"censura": [0.5, 0.8]})
+        with wave.open(str(salida), "rb") as wav:
+            wav.setpos(22050)
+            self.assertEqual(set(wav.readframes(13230)), {0})
+            self.assertTrue(any(wav.readframes(500)))
 
     def test_nombres_repetidos_y_originales(self):
         a, b = proyecto.Proyecto.crear(self.video), proyecto.Proyecto.crear(self.video)
