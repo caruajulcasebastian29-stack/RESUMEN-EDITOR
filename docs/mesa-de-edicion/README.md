@@ -9,8 +9,8 @@ Primeros tres minutos de *El cadáver de la novia*. Sirve para probar el proceso
 | Partida | Responsable | Entrega | Estado |
 |---|---|---|---|
 | 1. Material y memoria | Codex | Índice de cortes, diálogos, montaje y referencias | Pendiente |
-| 2. Guion y gancho | Claude | [Guion v1, gancho y propuestas (0:00–2:52)](proyectos/el-cadaver-de-la-novia.md): lista para que Codex la revise en la partida 3 | En revisión |
-| 3. Revisión y hoja de edición | Codex | Decisión por frase, imagen, sonido y reacción | Pendiente |
+| 2. Guion y gancho | Claude | [Guion v2, gancho y propuestas (0:00–2:47)](proyectos/el-cadaver-de-la-novia.md), con respuesta a la [revisión de Codex](proyectos/el-cadaver-de-la-novia-revision-codex.md): lista para la segunda vuelta de la partida 3 | En revisión |
+| 3. Revisión y hoja de edición | Codex | [Revisión de la v1](proyectos/el-cadaver-de-la-novia-revision-codex.md) hecha; falta revisar la v2 | En curso |
 | 4. Voz definitiva | Fish Audio con Jhon | Audio y versión exacta del guion grabado | Pendiente |
 | 5. Montaje en Clipchamp | Codex con acceso compatible | Corte de prueba sincronizado con el audio real | Pendiente |
 | 6. Revisión cruzada | Claude revisa, Codex comprueba | Observaciones con segundos, correcciones y resultado | Pendiente |
