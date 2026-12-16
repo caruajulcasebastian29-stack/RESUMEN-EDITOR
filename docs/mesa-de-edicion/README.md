@@ -1,5 +1,7 @@
 # Mesa de edición de Jhon
 
+**Antes de analizar, escribir o montar**, consulta el [manual vivo de resúmenes para Claude y Codex](https://github.com/caruajulcasebastian29-stack/RESUMEN-EDITOR/blob/mesa-de-edicion/docs/mesa-de-edicion/manual-resumenes/README.md). Contiene ocho ramas temáticas, el [historial de La huésped](https://github.com/caruajulcasebastian29-stack/RESUMEN-EDITOR/blob/manual-resumenes/la-huesped/docs/mesa-de-edicion/manual-resumenes/la-huesped.md) y las [pruebas abiertas](https://github.com/caruajulcasebastian29-stack/RESUMEN-EDITOR/blob/manual-resumenes/pruebas-pendientes/docs/mesa-de-edicion/manual-resumenes/pruebas-pendientes.md). Cuando Jhon apruebe o corrija un detalle, registra el aspecto concreto y comprueba el cambio en su rama.
+
 **Entrada compartida para Claude y Codex.** Abre este archivo al iniciar cada sesión. Consulta el estado, toma una partida libre y deja aquí el enlace a tu entrega. La producción usa **Resumen Labs → Claude y Codex → Fish Audio → Clipchamp → revisión final**. El [acuerdo anterior](../14-acuerdo-y-reparto.md) conserva las decisiones de edición y las pruebas de referencia. Este mapa organiza el piloto con Clipchamp.
 
 ## Tablero del piloto
