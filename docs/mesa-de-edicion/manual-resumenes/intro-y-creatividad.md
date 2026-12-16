@@ -1,0 +1,46 @@
+# Aperturas, creatividad y límites del adelanto
+
+[Índice y plantilla de actualización](https://github.com/caruajulcasebastian29-stack/RESUMEN-EDITOR/blob/mesa-de-edicion/docs/mesa-de-edicion/manual-resumenes/README.md) · [Historial del piloto](https://github.com/caruajulcasebastian29-stack/RESUMEN-EDITOR/blob/manual-resumenes/la-huesped/docs/mesa-de-edicion/manual-resumenes/la-huesped.md) · [Pruebas](https://github.com/caruajulcasebastian29-stack/RESUMEN-EDITOR/blob/manual-resumenes/pruebas-pendientes/docs/mesa-de-edicion/manual-resumenes/pruebas-pendientes.md)
+
+Rama de edición · `manual-resumenes/intro-y-creatividad` · Codex, 16 de diciembre de 2026. Reglas de trabajo sujetas a revisión de Jhon.
+
+## Trabajo creativo antes del montaje
+
+Identificar qué hace singular a la película. Proponer dos o tres formas de entrada. Para cada una anotar qué entiende alguien al quinto segundo, qué le interesa y qué se arruinaría al mostrarlo. Elegir por claridad, emoción y promesa real. Conservar la opción descartada y el motivo.
+
+## Estructura comprobada en el piloto
+
+1. **Impacto comprensible.** Un peligro concreto, sin nombres ni explicaciones. Mantener el fragmento original si su sonido y movimiento ya funcionan. Mostrar lo suficiente para entender la acción, dejando algo sin resolver.
+2. **Invitación.** Después del impacto, cambiar de escala. Un «imagínate» sirve si conduce a una situación comprensible. Evitar preguntas trampa o juegos que exigen memorizar instrucciones.
+3. **Premisa.** Una regla del mundo y un ejemplo visible. Los extraterrestres mejoraron el planeta. El conductor que presta el carro lo vuelve creíble y divertido.
+4. **Complicación.** Plantear el precio de esa aparente ventaja. Para sobrevivir necesitan cuerpos humanos. El reflejo permite descubrir qué los delata.
+5. **Presentación.** Una invitación propia del canal y un título legible. Segundo título únicamente si aporta una broma que funciona. En V7–V9 quedó fuera.
+6. **Relato.** Volver a una situación concreta y presentar a los personajes cuando haya que distinguir sus decisiones. Si regresa una toma de la apertura, añadir una causa, una consecuencia o una perspectiva nueva.
+
+## Frontera entre intriga y confusión
+
+| Se puede adelantar aquí | Reservar para la historia |
+|---|---|
+| La huida, la ventana y la caída | Quién la recupera y qué decide hacer después |
+| La existencia de los invasores y la necesidad de un huésped | El resultado de cada intento de recuperar el control |
+| El brillo de los ojos como pista | Los besos, el golpe, la pérdida de la voz y la resolución de las parejas |
+
+La V2 necesitaba saber quién era Jared, por qué sonreía y cómo dos mujeres ocupaban un cuerpo. El público tenía que resolver la premisa para entender el chiste. La ventana sí funciona sin nombres. La duda puede ser «¿por qué salta?». Si la duda es «¿de quién están hablando?», falta información.
+
+## Elegir según el género
+
+- Suspenso. Una acción reconocible y una explicación pendiente.
+- Ciencia ficción. Una posibilidad cotidiana, una ventaja y un coste. Mostrar una prueba pequeña antes de ampliar el mundo.
+- Comedia. La expectativa del público y una conducta que la rompe. Presentar el reparto solo si conocerlo aporta algo.
+- Romance. Hacer visible quién desea qué. Reservar para más tarde el chiste que dependa de conocer la relación.
+- Drama. Una promesa o una pérdida que vuelva importante la siguiente decisión. No usar vulnerabilidad como pretexto para un chiste.
+
+## Dónde poner ingenio
+
+Buscar antes en los diálogos y planos descartados. El tanque lleno fue mejor que otra frase inventada sobre la honestidad. Diseñar el corte alrededor de la respuesta. Hacer que una pista se convierta en comentario al público, como la pareja y los ojos en V9. Eliminar una ocurrencia cuesta menos que intentar explicarla.
+
+Las duraciones son resultado del material. La apertura de la referencia dura 41,72 s. La V9 dura 61 s. Si hay que reducir, localizar redundancias antes de acelerar palabras o cortar reacciones.
+
+## Registro de cambios posteriores
+
+Añadir aquí las fichas del índice. Al cambiar un criterio, corregir también la sección vigente y conservar el motivo.
