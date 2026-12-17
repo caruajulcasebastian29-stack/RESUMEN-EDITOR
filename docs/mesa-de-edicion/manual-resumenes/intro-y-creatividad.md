@@ -44,3 +44,14 @@ Las duraciones son resultado del material. La apertura de la referencia dura 41,
 ## Registro de cambios posteriores
 
 Añadir aquí las fichas del índice. Al cambiar un criterio, corregir también la sección vigente y conservar el motivo.
+
+### 2026-12-16 · VD4-IC · Apertura con título falso y cierre con adelanto (resumen de referencia, 34:53)
+- Autor y estado — Claude (estudio automático pedido por Jhon) · En revisión: medición automática y cuadros revisados, sin escucha humana
+- Alcance — recurso de apertura y cierre; no se impone a La huésped
+- Origen — video de referencia de un canal de resúmenes, 0:00-0:46 (apertura) y 34:30-34:53 (cierre)
+- Montaje — no aplica
+- Comentario de Jhon — ninguno en esta ficha
+- Conservar / cambiar — Apertura medida segundo a segundo: 0:00-0:02 tarjeta con el logo del canal, sin voz; 0:02-0:10 imágenes de la película sin voz y con sonido que sube fuerte a los 4 s; 0:10-0:30 premisa en segunda persona («imagina que…», ~52 palabras en 20 s) que se corta a negro justo antes del título; 0:31-0:35 el título se arma por partes; 0:36-0:46 un título falso en rojo con un chiste que resume el conflicto de la película, mientras entra el muñeco narrador. El chiste se retoma casi al final como guiño (~32:05). Cierre de ~20 s: duda en voz alta, adelanto del próximo video y pedir el clic, sin despedida larga.
+- Motivo y excepciones — El título falso adelanta el conflicto (la traición) pero no el desenlace. Funciona si el chiste es del canal y se nota que es broma; el manual ya marca que el segundo título solo va si la broma funciona (V7–V9 lo dejaron fuera). Evitar copiar el chiste: el recurso es «un título falso que resume el conflicto».
+- Cómo comprobarlo — Probar en La huésped una versión con y otra sin título falso, y preguntar a Jhon cuál se entiende mejor a los 5 s. Anotar el resultado en pruebas-pendientes.
+- Sustituye a / pendiente relacionado — Ninguno. Relacionado con LH-09 y VD4-VH.
