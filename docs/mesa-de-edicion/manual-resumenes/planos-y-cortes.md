@@ -45,3 +45,14 @@ Revisar sin sonido, solo sonido y ambos juntos. La revisión muda responde quié
 ## Registro de cambios posteriores
 
 Añadir aquí las fichas del índice. Al cambiar un criterio, corregir también la sección vigente y conservar el motivo.
+
+### 2026-12-16 · VD4-PC · Ritmo de cortes de un resumen de referencia (terror/aventura, 34:53)
+- Autor y estado — Claude (estudio automático pedido por Jhon) · En revisión: medición automática, sin escucha humana
+- Alcance — ritmo de cortes de un resumen largo; no es regla para La huésped
+- Origen — video de referencia de un canal de resúmenes, 34:53, medido entero con ffmpeg (umbral de escena 0.08 a 0.12)
+- Montaje — no aplica (no se tocó ningún montaje)
+- Comentario de Jhon — ninguno; es un estudio de referencia que él encargó
+- Conservar / cambiar — Medido: unos 25 cortes por minuto (30 con umbral más sensible), plano mediano ~2 s, 76-125 planos de menos de 0,5 s. Por tramos de 5 min: 34, 32, 27, 17, 22, 18 y 25 cortes/min: arranca rápido (presentación de personajes y título) y baja a la mitad en la parte oscura de tensión. Los minutos más rápidos coinciden con la presentación y el cierre con adelanto; los más lentos son planos oscuros largos (hasta ~46 s). Solo el 5 % de los cortes cae junto al inicio o final de un bloque de voz de ~23 s.
+- Motivo y excepciones — Una imagen muy oscura engaña al detector: aclarándola (gamma) salen más cortes que sin aclarar, así que las cifras sin aclarar subestiman. Que el editor corte menos a propósito en la tensión es hipótesis. Una película no es una regla: no copiar la cifra, comprobar con otra referencia.
+- Cómo comprobarlo — Repetir la medición con el mismo umbral en otros resúmenes de referencia. Pendiente: medir tiempos por palabra para ver si el corte sigue a cada frase.
+- Sustituye a / pendiente relacionado — Ninguno. Relacionado con LH-08 y LH-09 (duración de planos).
