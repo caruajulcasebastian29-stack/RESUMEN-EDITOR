@@ -41,3 +41,14 @@ Jhon oyó un sonido extraño cuando se separaron las voces y se reconstruyeron l
 ## Registro de cambios posteriores
 
 Añadir aquí las fichas del índice. Al cambiar un criterio, corregir también la sección vigente y conservar el motivo.
+
+### 2026-12-16 · VD4-AT · Mezcla, voz y recursos de pantalla de un canal de referencia (34:53)
+- Autor y estado — Claude (estudio automático pedido por Jhon) · En revisión: medición sobre la mezcla final, sin pistas separadas ni escucha humana
+- Alcance — referencia de mezcla y recursos de pantalla de un resumen largo
+- Origen — video de referencia de 34:53 completo
+- Montaje — no aplica
+- Comentario de Jhon — ninguno en esta ficha
+- Conservar / cambiar — Medido: volumen casi plano durante todo el video (media por minuto entre -20 y -24 dB), voz presente ~98 % del tiempo, y la parte sin voz ~4 dB más baja que la voz. No hay silencios de más de 0,5 s. Solo hay un pico claro de sonido en un momento de susto (21:35, +19 dB de salto) y golpes de sonido en el título (0:32-0:40). El tono medio de la voz sube de ~175 Hz a ~188 Hz a mitad del video, rango habitual 116-270 Hz: la emoción va en el tono y no en el volumen. Ritmo de habla: 186 palabras por minuto al inicio, 159 al final. Recursos de pantalla vistos: marca de agua fija, muñeco narrador en 15 o más ocasiones de 2-4 s, tarjeta amarilla de cambio de lugar, 44 o más subtítulos chicos con chistes de personajes (mínimo, por muestreo cada 6 s), meme único, rótulo rojo de lugar y mapas fijos.
+- Motivo y excepciones — El volumen es de la mezcla voz + película + música; no se pudo separar la música, así que lo dicho sobre ella es hipótesis. El tono de voz con música de fondo es aproximado. Una mezcla pareja es la elección de ese canal, no una norma: el manual pide medir mezcla y voz por separado cuando haya pistas.
+- Cómo comprobarlo — Medir con las pistas separadas si Jhon las tiene. Pendiente: contar subtítulos cuadro a cuadro.
+- Sustituye a / pendiente relacionado — Ninguno. Relacionado con LH-07-A.
