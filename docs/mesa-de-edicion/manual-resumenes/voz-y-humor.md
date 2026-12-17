@@ -42,3 +42,14 @@ La voz de prueba no acredita una buena interpretación final. Comparar lecturas 
 ## Registro de cambios posteriores
 
 Añadir aquí las fichas del índice. Al cambiar un criterio, corregir también la sección vigente y conservar el motivo.
+
+### 2026-12-16 · VD4-VH · Lenguaje y chistes de un narrador de referencia (resumen de terror, 34:53)
+- Autor y estado — Claude (estudio automático pedido por Jhon) · En revisión: conteos de transcripción automática (±10 %), sin escucha humana
+- Alcance — recursos del narrador de un canal de referencia; no es el estilo definitivo de Jhon
+- Origen — video de referencia de 34:53 completo
+- Montaje — no aplica
+- Comentario de Jhon — ninguno en esta ficha. Se mantiene su rechazo de vocativos forzados: aquí se registra el recurso, no la muletilla
+- Conservar / cambiar — Recursos medidos: (1) cuenta casi todo en presente con «vemos que» (una vez cada ~20 s) y cadenas de acciones unidas con «y», «pero» (cada ~17 s) y «así que» (cada ~52 s); (2) diálogos casi siempre en indirecto («X le dice que…», cada ~19 s); (3) «pero en ese momento / justo» anuncia que entra la amenaza (cada ~60 s); (4) eufemismo «desvivir» en lugar de morir (9 veces); (5) groserías suaves del narrador (unas 9 veces por hora de video, una parte es voz de personajes); la jerga fuerte va en subtítulos de personajes; (6) pocas preguntas y exclamaciones propias (unas 10 y 22 en 35 min). Tipos de chiste: título falso en la apertura, insinuar y retirar («mentira»), burla al guion, duda en voz alta, insulto cariñoso, comparación con otra película, alivio irónico y avance del siguiente video al final. No hubo chistes mientras alguien muere; volvieron 1-5 min después.
+- Motivo y excepciones — Los conteos de una película no son reglas. «Vemos que» cada 20 s puede sonar mecánico (ver la advertencia sobre manuales de cómo habla un amigo). Usarlo como dato, no como plantilla.
+- Cómo comprobarlo — Contar los mismos recursos en un segundo video de referencia y comparar. Pendiente: medir si el chiste cae antes o después del corte de imagen con tiempos por palabra.
+- Sustituye a / pendiente relacionado — Ninguno. Relacionado con VD4-IC (apertura).
